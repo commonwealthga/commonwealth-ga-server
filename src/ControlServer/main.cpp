@@ -89,6 +89,8 @@ static bool UpdateQueueField(uint32_t queue_id, const std::string& field,
         { "pair_backfill",            Kind::Bool        },
         { "setup_rebalance",          Kind::Bool        },
         { "late_join_policy",         Kind::Enum        },
+        // Whether concludes matches from this queue feed the MMR chain.
+        { "is_rated",                 Kind::Bool        },
     };
 
     const FieldSpec* spec = nullptr;
@@ -1712,7 +1714,7 @@ int main(int argc, char* argv[]) {
         }
 
         if (subtype == "mmr-reseed") {
-            // Wipes BOTH engines' history and replays every recorded match.
+            // Wipes ALL engines' history and replays every recorded match.
             // Dashboard-only (deliberately no chat command — abuse surface).
             message = MmrService::Reseed();
             return true;
@@ -1721,7 +1723,7 @@ int main(int argc, char* argv[]) {
         if (subtype == "set-mmr-engine") {
             const std::string engine = payload.value("engine", "");
             if (!MmrService::SetActiveEngine(engine)) {
-                message = "engine must be 'wl' or 'perf'";
+                message = "engine must be 'wl', 'perf' or 'team'";
                 return false;
             }
             message = "active MMR engine set to " + engine;

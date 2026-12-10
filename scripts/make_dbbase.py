@@ -66,8 +66,10 @@ PURGE = [
     # rating history
     "ga_mmr_history",
     "ga_wl_mmr_history",
+    "ga_team_mmr_history",
     "ga_mmr_processed",
     "ga_wl_mmr_processed",
+    "ga_team_mmr_processed",
     # instances & matches
     "ga_instances",
     "ga_instance_players",

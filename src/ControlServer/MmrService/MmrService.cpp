@@ -19,11 +19,13 @@ namespace {
 
 // Constants mirror the analyst's compute_mmr.py / mmr_tracker.py. Changing
 // any of them invalidates the sequential rating chain — change + reseed
-// together (both engines).
+// together (all engines).
 constexpr double kDefaultMmr       = 1000.0;
 constexpr int    kMinPlaySeconds   = 180;
 // W/L engine
 constexpr double kWlK              = 32.0;
+// Team engine: one delta per side, applied unchanged to every member.
+constexpr double kTeamK            = 32.0;
 // Perf engine
 constexpr double kPerfKBase        = 24.0;
 constexpr double kPerfKProvisional = 48.0;
@@ -161,9 +163,14 @@ std::pair<int, double> GetTeamSizeGap(sqlite3* db, int64_t instance_id) {
     return {avg1 > avg2 ? 1 : 2, std::fabs(avg1 - avg2)};
 }
 
-// Concluded PvP matches (wins and stalemates) in conclusion-time order
+// Concluded rated matches (wins and stalemates) in conclusion-time order
 // (deviation from the analyst's started_at order: live folds happen at
 // conclusion, and a reseed must reproduce the live chain).
+//
+// The rated gate is "the queue that spawned this instance is flagged
+// ga_queues.is_rated", not "the map is a PvP map" — is_pvp only classifies the
+// map for the client. A NULL queue_id (home map, open world, admin spawn)
+// never matches the join.
 std::vector<Match> LoadMatches(sqlite3* db) {
     std::vector<Match> matches;
     sqlite3_stmt* stmt = nullptr;
@@ -172,9 +179,8 @@ std::vector<Match> LoadMatches(sqlite3* db) {
             "       COALESCE(NULLIF(i.end_mission_at, 0), NULLIF(i.sealed_at, 0), "
             "                i.started_at) AS concluded_at "
             "FROM ga_instances i "
+            "JOIN ga_queues rq ON rq.queue_id = i.queue_id AND rq.is_rated = 1 "
             "WHERE i.outcome IN ('ATTACKERS_WIN', 'DEFENDERS_WIN', 'STALEMATE') "
-            "  AND EXISTS (SELECT 1 FROM map_game_info m "
-            "              WHERE m.map_name = i.map_name AND m.is_pvp = 1) "
             "ORDER BY concluded_at ASC, i.id ASC",
             -1, &stmt, nullptr) != SQLITE_OK || !stmt) {
         Logger::Log("mmr", "[MmrService] match query prepare failed: %s\n",
@@ -208,6 +214,7 @@ void BuildParticipants(sqlite3* db, std::vector<Match>& matches) {
             "       s.obj_points, s.bot_kills "
             "FROM ga_match_player_stats s "
             "JOIN ga_instances i ON i.id = s.instance_id "
+            "JOIN ga_queues rq ON rq.queue_id = i.queue_id AND rq.is_rated = 1 "
             "JOIN (SELECT instance_id, character_id, MIN(profile_id) AS profile_id "
             "      FROM ga_instance_players "
             "      WHERE profile_id IN (680, 567, 681, 679) "
@@ -215,9 +222,7 @@ void BuildParticipants(sqlite3* db, std::vector<Match>& matches) {
             "  ON r.instance_id = s.instance_id AND r.character_id = s.character_id "
             "WHERE i.outcome IN ('ATTACKERS_WIN', 'DEFENDERS_WIN', 'STALEMATE') "
             "  AND (s.kills + s.assists + s.deaths + s.damage_dealt "
-            "       + s.healing + s.obj_points + s.bot_kills) > 0 "
-            "  AND EXISTS (SELECT 1 FROM map_game_info m "
-            "              WHERE m.map_name = i.map_name AND m.is_pvp = 1)",
+            "       + s.healing + s.obj_points + s.bot_kills) > 0",
             -1, &stmt, nullptr) != SQLITE_OK || !stmt) {
         Logger::Log("mmr", "[MmrService] participant query prepare failed: %s\n",
             sqlite3_errmsg(db));
@@ -312,12 +317,15 @@ std::set<int64_t> LoadProcessed(sqlite3* db, const char* table) {
 
 // rowid order == fold/insert order, so the last row per key is the current
 // rating (more precise than the scripts' (played_at, instance_id) ordering
-// under conclusion-ordered folding).
-void LoadWlState(sqlite3* db, std::map<RatingKey, double>& rating) {
+// under conclusion-ordered folding). ga_wl_mmr_history and ga_team_mmr_history
+// share a shape, so one reader serves both.
+void LoadHistoryState(sqlite3* db, const char* table,
+                      std::map<RatingKey, double>& rating) {
+    const std::string sql =
+        std::string("SELECT user_id, class_name, mmr_after FROM ") + table +
+        " ORDER BY rowid";
     sqlite3_stmt* stmt = nullptr;
-    if (sqlite3_prepare_v2(db,
-            "SELECT user_id, class_name, mmr_after FROM ga_wl_mmr_history "
-            "ORDER BY rowid", -1, &stmt, nullptr) == SQLITE_OK && stmt) {
+    if (sqlite3_prepare_v2(db, sql.c_str(), -1, &stmt, nullptr) == SQLITE_OK && stmt) {
         while (sqlite3_step(stmt) == SQLITE_ROW) {
             const char* cls = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 1));
             rating[{sqlite3_column_int64(stmt, 0), cls ? cls : ""}] =
@@ -347,17 +355,17 @@ std::string FoldLocked() {
     sqlite3* db = Database::GetConnection();
     if (!db) return "db unavailable";
 
-    // Fast path: nothing new for either engine (the common per-tick case).
+    // Fast path: nothing new for any engine (the common per-tick case).
     {
         sqlite3_stmt* stmt = nullptr;
         int64_t pending = 0;
         if (sqlite3_prepare_v2(db,
                 "SELECT COUNT(*) FROM ga_instances i "
+                "JOIN ga_queues rq ON rq.queue_id = i.queue_id AND rq.is_rated = 1 "
                 "WHERE i.outcome IN ('ATTACKERS_WIN', 'DEFENDERS_WIN', 'STALEMATE') "
-                "  AND EXISTS (SELECT 1 FROM map_game_info m "
-                "              WHERE m.map_name = i.map_name AND m.is_pvp = 1) "
                 "  AND (i.id NOT IN (SELECT instance_id FROM ga_wl_mmr_processed) "
-                "       OR i.id NOT IN (SELECT instance_id FROM ga_mmr_processed))",
+                "       OR i.id NOT IN (SELECT instance_id FROM ga_mmr_processed) "
+                "       OR i.id NOT IN (SELECT instance_id FROM ga_team_mmr_processed))",
                 -1, &stmt, nullptr) == SQLITE_OK && stmt) {
             if (sqlite3_step(stmt) == SQLITE_ROW)
                 pending = sqlite3_column_int64(stmt, 0);
@@ -370,17 +378,21 @@ std::string FoldLocked() {
     BuildParticipants(db, matches);
     ComputePerfIndices(matches);
 
-    std::map<RatingKey, double> wl_rating, perf_rating;
+    std::map<RatingKey, double> wl_rating, perf_rating, team_rating;
     std::map<RatingKey, int64_t> perf_games;
-    LoadWlState(db, wl_rating);
+    LoadHistoryState(db, "ga_wl_mmr_history", wl_rating);
+    LoadHistoryState(db, "ga_team_mmr_history", team_rating);
     LoadPerfState(db, perf_rating, perf_games);
     std::set<int64_t> wl_done   = LoadProcessed(db, "ga_wl_mmr_processed");
     std::set<int64_t> perf_done = LoadProcessed(db, "ga_mmr_processed");
+    std::set<int64_t> team_done = LoadProcessed(db, "ga_team_mmr_processed");
 
     sqlite3_stmt* ins_wl_hist = nullptr;
     sqlite3_stmt* ins_wl_proc = nullptr;
     sqlite3_stmt* ins_pf_hist = nullptr;
     sqlite3_stmt* ins_pf_proc = nullptr;
+    sqlite3_stmt* ins_tm_hist = nullptr;
+    sqlite3_stmt* ins_tm_proc = nullptr;
     sqlite3_prepare_v2(db,
         "INSERT OR IGNORE INTO ga_wl_mmr_history VALUES (?, ?, ?, ?, ?, ?)",
         -1, &ins_wl_hist, nullptr);
@@ -393,11 +405,20 @@ std::string FoldLocked() {
     sqlite3_prepare_v2(db,
         "INSERT OR IGNORE INTO ga_mmr_processed VALUES (?, ?)",
         -1, &ins_pf_proc, nullptr);
-    if (!ins_wl_hist || !ins_wl_proc || !ins_pf_hist || !ins_pf_proc) {
+    sqlite3_prepare_v2(db,
+        "INSERT OR IGNORE INTO ga_team_mmr_history VALUES (?, ?, ?, ?, ?, ?)",
+        -1, &ins_tm_hist, nullptr);
+    sqlite3_prepare_v2(db,
+        "INSERT OR IGNORE INTO ga_team_mmr_processed VALUES (?, ?)",
+        -1, &ins_tm_proc, nullptr);
+    if (!ins_wl_hist || !ins_wl_proc || !ins_pf_hist || !ins_pf_proc
+            || !ins_tm_hist || !ins_tm_proc) {
         sqlite3_finalize(ins_wl_hist);
         sqlite3_finalize(ins_wl_proc);
         sqlite3_finalize(ins_pf_hist);
         sqlite3_finalize(ins_pf_proc);
+        sqlite3_finalize(ins_tm_hist);
+        sqlite3_finalize(ins_tm_proc);
         return "insert prepare failed";
     }
 
@@ -412,16 +433,18 @@ std::string FoldLocked() {
     sqlite3_exec(db, "BEGIN IMMEDIATE", nullptr, nullptr, nullptr);
 
     int rated = 0, skipped_one_sided = 0, gap_adjusted = 0;
-    int64_t wl_rows = 0, pf_rows = 0;
+    int64_t wl_rows = 0, pf_rows = 0, tm_rows = 0;
 
     for (auto& m : matches) {
         const bool wl_new = !wl_done.count(m.id);
         const bool pf_new = !perf_done.count(m.id);
-        if (!wl_new && !pf_new) continue;
+        const bool tm_new = !team_done.count(m.id);
+        if (!wl_new && !pf_new && !tm_new) continue;
 
         // Watermark first, even when skipped below (mirrors the scripts).
         if (wl_new) insert_proc(ins_wl_proc, m.id, m.started_at);
         if (pf_new) insert_proc(ins_pf_proc, m.id, m.started_at);
+        if (tm_new) insert_proc(ins_tm_proc, m.id, m.started_at);
 
         if (m.players.empty()) continue;
 
@@ -527,6 +550,44 @@ std::string FoldLocked() {
             }
         }
 
+        if (tm_new) {
+            // Team engine: the side is the rated unit. One expected score per
+            // side (team average vs. opponent average), so a win and a loss move
+            // every member of that side by the same number of points, whatever
+            // their own rating was. Zero-sum: the two expectations add up to 1,
+            // so what the winners gain the losers drop.
+            const auto adj = adjusted(team_avg(team_rating));
+            auto side_delta = [&](int tf) {
+                const int opp = (tf == tf_a) ? tf_b : tf_a;
+                const double expected = ExpectedScore(adj.at(tf), adj.at(opp));
+                // winning_tf 0 = stalemate (NULL winner) -> both sides draw.
+                const double actual = (m.winning_tf == 0) ? 0.5
+                    : (m.winning_tf == tf) ? 1.0 : 0.0;
+                return kTeamK * (actual - expected);
+            };
+            const double delta_a = side_delta(tf_a);
+            const double delta_b = side_delta(tf_b);
+
+            for (const auto& p : m.players) {
+                const RatingKey key{p.user_id, p.cls};
+                auto it = team_rating.find(key);
+                const double before = (it != team_rating.end()) ? it->second : kDefaultMmr;
+                const double after = before + ((p.task_force == tf_a) ? delta_a : delta_b);
+                team_rating[key] = after;
+
+                sqlite3_reset(ins_tm_hist);
+                sqlite3_clear_bindings(ins_tm_hist);
+                sqlite3_bind_int64(ins_tm_hist, 1, p.user_id);
+                sqlite3_bind_text(ins_tm_hist, 2, p.cls.c_str(), -1, SQLITE_TRANSIENT);
+                sqlite3_bind_int64(ins_tm_hist, 3, m.id);
+                sqlite3_bind_int64(ins_tm_hist, 4, m.started_at);
+                sqlite3_bind_double(ins_tm_hist, 5, before);
+                sqlite3_bind_double(ins_tm_hist, 6, after);
+                sqlite3_step(ins_tm_hist);
+                tm_rows++;
+            }
+        }
+
         rated++;
     }
 
@@ -535,13 +596,15 @@ std::string FoldLocked() {
     sqlite3_finalize(ins_wl_proc);
     sqlite3_finalize(ins_pf_hist);
     sqlite3_finalize(ins_pf_proc);
+    sqlite3_finalize(ins_tm_hist);
+    sqlite3_finalize(ins_tm_proc);
 
     char buf[256];
     snprintf(buf, sizeof(buf),
         "folded %d match(es) (%d one-sided skipped, %d gap-adjusted); "
-        "rows appended wl=%lld perf=%lld",
+        "rows appended wl=%lld perf=%lld team=%lld",
         rated, skipped_one_sided, gap_adjusted,
-        (long long)wl_rows, (long long)pf_rows);
+        (long long)wl_rows, (long long)pf_rows, (long long)tm_rows);
     Logger::Log("mmr", "[MmrService] %s\n", buf);
     return buf;
 }
@@ -560,13 +623,14 @@ std::string MmrService::Reseed() {
     char* err = nullptr;
     if (sqlite3_exec(db,
             "DELETE FROM ga_wl_mmr_history; DELETE FROM ga_wl_mmr_processed; "
-            "DELETE FROM ga_mmr_history; DELETE FROM ga_mmr_processed;",
+            "DELETE FROM ga_mmr_history; DELETE FROM ga_mmr_processed; "
+            "DELETE FROM ga_team_mmr_history; DELETE FROM ga_team_mmr_processed;",
             nullptr, nullptr, &err) != SQLITE_OK) {
         std::string msg = err ? err : "unknown error";
         sqlite3_free(err);
         return "reseed wipe failed: " + msg;
     }
-    Logger::Log("mmr", "[MmrService] RESEED: cleared both engines, replaying all matches\n");
+    Logger::Log("mmr", "[MmrService] RESEED: cleared all engines, replaying all matches\n");
     return "reseed: " + FoldLocked();
 }
 
@@ -587,13 +651,22 @@ std::string MmrService::GetActiveEngine() {
     return engine;
 }
 
+namespace {
+// History table backing an engine id. Unknown ids fall back to wl, matching
+// GetActiveEngine's default.
+const char* EngineHistoryTable(const std::string& engine) {
+    if (engine == "perf") return "ga_mmr_history";
+    if (engine == "team") return "ga_team_mmr_history";
+    return "ga_wl_mmr_history";
+}
+}  // namespace
+
 double MmrService::GetCurrentRating(int64_t user_id, uint32_t profile_id) {
     const char* cls = ClassNameForProfile(static_cast<int>(profile_id));
     if (!cls) return kDefaultMmr;
     sqlite3* db = Database::GetConnection();
     if (!db) return kDefaultMmr;
-    const std::string table =
-        (GetActiveEngine() == "perf") ? "ga_mmr_history" : "ga_wl_mmr_history";
+    const std::string table = EngineHistoryTable(GetActiveEngine());
     // rowid order == fold order; the last row per (user, class) is current.
     const std::string sql =
         "SELECT mmr_after FROM " + table +
@@ -611,7 +684,7 @@ double MmrService::GetCurrentRating(int64_t user_id, uint32_t profile_id) {
 }
 
 bool MmrService::SetActiveEngine(const std::string& engine) {
-    if (engine != "wl" && engine != "perf") return false;
+    if (engine != "wl" && engine != "perf" && engine != "team") return false;
     sqlite3* db = Database::GetConnection();
     if (!db) return false;
     sqlite3_stmt* stmt = nullptr;
