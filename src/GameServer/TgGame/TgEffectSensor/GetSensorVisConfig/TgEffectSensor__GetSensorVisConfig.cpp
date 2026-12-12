@@ -1,4 +1,5 @@
 #include "src/GameServer/TgGame/TgEffectSensor/GetSensorVisConfig/TgEffectSensor__GetSensorVisConfig.hpp"
+#include "src/GameServer/Utils/StealthVisibility/StealthVisibility.hpp"
 #include "src/Database/Database.hpp"
 #include "src/Utils/Logger/Logger.hpp"
 #include <unordered_map>
@@ -58,20 +59,32 @@ void __fastcall TgEffectSensor__GetSensorVisConfig::Call(
 
 	// Marker-radius cap. The client stamps HUD markers in a sphere of
 	// Scanner_Range RAW uu, but the asm data unit is feet (3000 ≈ whole map);
-	// asm_* is read-only, so cap the replicated range here for marker-bearing
-	// configs (display != 0) only — AI-vision configs are untouched. The slot's
+	// asm_* is read-only, so the replicated range is rewritten here. The slot's
 	// range (prop 13) is applied before this prop-221 call in all sensor groups.
-	const int kMarkerRangeCapUU = 1600;  // ≈ 32 m
+	//
+	// Two classes of config, decided by the stealth see-flag (bit 4):
+	//   - wallhack / marker configs (Targeting System 5805/5807, Vulture Vision,
+	//     Guard Sensor): must stay short-ranged, or they see through walls
+	//     map-wide → cap at kMarkerRangeCapUU.
+	//   - stealth-reveal configs (Visual Scanner 2173-2176, Sensor Boost 2846):
+	//     the whole point is to reveal cloaked players at any distance → set far
+	//     past any sightline instead of capping.
+	const int kMarkerRangeCapUU    = 1600;   // ≈ 32 m
+	const int kStealthRevealRangeUU = 20000; // stealth-reveal configs: effectively unlimited
+	const bool stealthReveal = (vc.see & StealthVisibility::kSeeFlagStealthedPlayersMask) != 0;
 	if (vc.display != 0 && Effect->m_EffectGroup) {
 		ATgPawn* Target = (ATgPawn*)Effect->m_EffectGroup->m_Target;
 		const int egId = Effect->m_EffectGroup->m_nEffectGroupId;
 		if (Target) {
 			for (int i = 0; i < 2; i++) {
 				FScanner_Settings& S = Target->r_ScannerSettings[i];
-				if (S.EffectGroupId == egId && S.Scanner_Range > kMarkerRangeCapUU) {
-					S.Scanner_Range = kMarkerRangeCapUU;
-					Target->bNetDirty = 1;
-				}
+				if (S.EffectGroupId != egId) continue;
+				const int range = stealthReveal
+					? kStealthRevealRangeUU
+					: (S.Scanner_Range > kMarkerRangeCapUU ? kMarkerRangeCapUU : S.Scanner_Range);
+				if (S.Scanner_Range == range) continue;
+				S.Scanner_Range = range;
+				Target->bNetDirty = 1;
 			}
 		}
 	}

@@ -17,7 +17,10 @@
 // every client, which leaks the jetpack trail / thrust FX and gives aimbots a
 // target. Returning false here keeps the actor off that ONE connection entirely;
 // the engine reopens it the moment the wearer becomes relevant again (reveal over,
-// sensor alert, or viewer becomes a teammate).
+// sensor alert, viewer holds a stealth-revealing scanner, or viewer becomes a
+// teammate). The scanner clause is decided from the viewer's replicated
+// r_ScannerSettings (StealthVisibility::HoldsStealthScanner), never from the
+// unverified ScannerSeeStealthedPlayer native — see StealthVisibility.hpp.
 class Pawn__IsNetRelevantFor : public HookBase<
 	int(__fastcall*)(APawn*, void*, AActor*, AActor*, float*),
 	0x10C283A0,

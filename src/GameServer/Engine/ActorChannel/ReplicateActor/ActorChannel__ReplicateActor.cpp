@@ -1,6 +1,7 @@
 #include "src/GameServer/Engine/ActorChannel/ReplicateActor/ActorChannel__ReplicateActor.hpp"
 #include "src/GameServer/Cosmetics/BrokenSuitSwap.hpp"
 #include "src/GameServer/Utils/ObjectClassCache/ObjectClassCache.hpp"
+#include "src/GameServer/Utils/StealthVisibility/StealthVisibility.hpp"
 #include "src/GameServer/Storage/ClientConnectionsData/ClientConnectionsData.hpp"
 
 #include <unordered_map>
@@ -46,13 +47,16 @@ bool IsPlayerControlled(ATgPawn* p) {
 
 // Mirrors ATgPawn::ShouldUpdateStealthedFor (the client's own body-hide
 // predicate) plus our server-side sensor/scanner clauses: true == this viewer
-// must not see the stealthed wearer.
+// must not see the stealthed wearer. The scanner clause MUST match
+// Pawn__IsNetRelevantFor (same StealthVisibility predicate): a viewer the
+// relevance hook keeps the pawn for must also get its true position, or the
+// reveal renders a pawn frozen at a stale location.
 bool HiddenFromViewer(ATgPawn* wearer, ATgPawn* viewer) {
 	if (viewer == nullptr) return false;
 	if (!wearer->IsEnemy((AActor*)viewer)) return false;
 	if (wearer->m_fMakeVisibleCurrent != 0.0f) return false;    // damage/scanner reveal
 	if (wearer->r_nSensorAlertLevel != 0) return false;         // deployable-sensor reveal
-	if (viewer->ScannerSeeStealthedPlayer(wearer)) return false; // personal scanner
+	if (StealthVisibility::HoldsStealthScanner(viewer)) return false; // personal scanner
 	return true;
 }
 
