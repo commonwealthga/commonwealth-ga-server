@@ -534,6 +534,18 @@ void MatchStats::OnKill(ATgPawn* CreditPawn, ATgPawn* PetPawn, ATgPawn* Victim,
     FillIdentity(ev, "target", Victim);
     if (device_id != 0) ev["device_id"] = device_id;
     if (is_pet_kill && PetPawn) ev["detail"] = (int)PetPawn->r_nProfileId;
+    // A bot victim that belonged to a player (personal turret, drone, any
+    // deployed pet): r_Owner is the deploying pawn, the same link the
+    // pet-kill credit unwraps. Recorded as owner_* so "X killed Y's turret"
+    // can be told apart from a mission bot. Player owners only — a bot's
+    // own pets are part of the PvE spawn, not anyone's gear.
+    if (!victimIsPlayer && Victim->r_Owner != nullptr) {
+        LivePlayer olp;
+        if (ResolveLive(Victim->r_Owner, olp)) {
+            ev["owner_user_id"]      = olp.user_id;
+            ev["owner_character_id"] = olp.character_id;
+        }
+    }
     if (flags != 0) ev["flags"] = flags;
 
     // Assists — same selection TrackKill / the alert block uses: up to two
