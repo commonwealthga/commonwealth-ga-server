@@ -99,6 +99,7 @@ void SetSlot(int64_t event_id, int64_t user_id, int slot, int pick_seq);
 void DeleteSignup(int64_t event_id, int64_t user_id);
 void SetCaptain(int64_t event_id, int slot, int64_t user_id);
 void ClearCaptains(int64_t event_id);
+void ClearCaptain(int64_t event_id, int slot);
 void AddOrganizer(int64_t event_id, int64_t user_id);
 void RemoveOrganizer(int64_t event_id, int64_t user_id);
 

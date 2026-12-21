@@ -12,7 +12,7 @@
 //   /event/prefs     {user_id}                      -> remembered signup choices
 //   /event/signup    {token,user_id,classes_mask,point_tank,paingunner}
 //   /event/withdraw  {token,user_id,target_user_id?}
-//   /event/captains  {token,user_id,captain1,captain2,first_pick}
+//   /event/captain   {token,user_id,slot,captain}   (captain 0 clears the slot)
 //   /event/move      {token,user_id,target_user_id,bucket}   bucket 0 pool,1,2,3 bench
 //   /event/reset     {token,user_id,what:"picks"|"captains"}
 //   /event/settings  {token,user_id,title?,queue_id?,map_mode?,maps?,pin_map?,first_pick?}

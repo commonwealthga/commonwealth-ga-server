@@ -47,9 +47,9 @@ TEST(draft_odd_headcount_turn_none_when_pool_empty) {
     CHECK_EQ(NextTurn(v, 1, 0), 0);   // nobody left; nothing blocks
 }
 
-TEST(draft_captain_cannot_pick_out_of_turn) {
+TEST(draft_captain_pick_order_is_not_enforced) {
     auto v = Fixture(2);
-    CHECK(CheckMove(false, 2, true, v, 1, 0, 10, 2) == MoveError::NotYourTurn);
+    CHECK(CheckMove(false, 2, true, v, 1, 0, 10, 2) == MoveError::None);
     CHECK(CheckMove(false, 1, true, v, 1, 0, 10, 1) == MoveError::None);
 }
 

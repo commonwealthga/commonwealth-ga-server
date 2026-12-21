@@ -251,41 +251,45 @@ EventService::Result EventService::Withdraw(const std::string& token, int64_t ac
     return Result{};
 }
 
-EventService::Result EventService::SetCaptains(const std::string& token, int64_t actor,
-                                               int64_t captain1, int64_t captain2, int first_pick) {
+EventService::Result EventService::SetCaptain(const std::string& token, int64_t actor, int slot,
+                                              int64_t captain) {
     std::lock_guard<std::recursive_mutex> lock(mutex_);
-    auto ev = evs::FindByToken(token);
+    const auto ev = evs::FindByToken(token);
     if (!ev) return Missing();
     if (ev->state == "ended") return Ended();
     if (!IsOrganizer(*ev, actor)) return NotOrganizer();
-    if (captain1 <= 0 || captain2 <= 0 || captain1 == captain2)
-        return Result::Fail(400, "bad_captains", "Choose two different captains.");
-    if (first_pick != 1 && first_pick != 2)
-        return Result::Fail(400, "bad_first_pick", "First pick must be team 1 or team 2.");
-    if (!evs::UserExists(captain1) || !evs::UserExists(captain2))
-        return Result::Fail(404, "no_such_user", "Unknown player.");
-    for (const int64_t c : {captain1, captain2})
-        if (InOtherLiveTeam(ev->id, c))
-            return Result::Fail(409, "other_event", "That player is on a team in another live event.");
+    if (slot != 1 && slot != 2) return Result::Fail(400, "bad_slot", "Team 1 or team 2.");
 
-    // Changing captains starts the draft over: teams belong to their captain.
-    if (ev->state == "picking") {
-        ReleaseTeams(*ev, true);
-        evs::ClearCaptains(ev->id);
+    const int64_t previous = evs::Captain(ev->id, slot);
+    if (captain == previous) return Result{};
+    if (captain > 0) {
+        if (!evs::UserExists(captain)) return Result::Fail(404, "no_such_user", "Unknown player.");
+        if (evs::Captain(ev->id, 3 - slot) == captain)
+            return Result::Fail(409, "already_captain", "That player already captains the other team.");
+        if (InOtherLiveTeam(ev->id, captain))
+            return Result::Fail(409, "other_event", "That player is on a team in another live event.");
     }
-    EnsureSignup(ev->id, captain1);
-    EnsureSignup(ev->id, captain2);
-    evs::SetCaptain(ev->id, 1, captain1);
-    evs::SetCaptain(ev->id, 2, captain2);
-    evs::SetSlot(ev->id, captain1, 1, 0);
-    evs::SetSlot(ev->id, captain2, 2, 0);
-    evs::SetFirstPick(ev->id, first_pick);
-    evs::SetState(ev->id, "picking");
+
+    // The old captain steps down to the pool; the team's members stay.
+    if (previous > 0) {
+        KickFromGameTeam(*ev, previous, slot);
+        evs::SetSlot(ev->id, previous, 0, 0);
+        evs::ClearCaptain(ev->id, slot);
+    }
+    if (captain > 0) {
+        EnsureSignup(ev->id, captain);
+        if (const auto sup = evs::SignupOf(ev->id, captain); sup && sup->slot != slot)
+            KickFromGameTeam(*ev, captain, sup->slot);
+        evs::SetCaptain(ev->id, slot, captain);
+        evs::SetSlot(ev->id, captain, slot, 0);
+    }
+    const bool any = evs::Captain(ev->id, 1) != 0 || evs::Captain(ev->id, 2) != 0;
+    evs::SetState(ev->id, any ? "picking" : "open");
     evs::Touch(ev->id);
 
-    Logger::Log("event", "[event] #%lld captains %lld / %lld first=%d\n", (long long)ev->id,
-        (long long)captain1, (long long)captain2, first_pick);
-    if (const auto fresh = evs::FindById(ev->id)) Reconcile(*fresh);
+    Logger::Log("event", "[event] #%lld team %d captain %lld -> %lld\n", (long long)ev->id, slot,
+        (long long)previous, (long long)captain);
+    if (const auto fresh = evs::FindById(ev->id)) ReconcileSlot(*fresh, slot);
     return Result{};
 }
 

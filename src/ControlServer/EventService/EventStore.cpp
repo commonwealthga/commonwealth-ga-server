@@ -278,6 +278,11 @@ void ClearCaptains(int64_t event_id) {
     s.I(event_id).Exec();
 }
 
+void ClearCaptain(int64_t event_id, int slot) {
+    Stmt s("DELETE FROM ga_event_captains WHERE event_id = ? AND slot = ?");
+    s.I(event_id).I(slot).Exec();
+}
+
 void AddOrganizer(int64_t event_id, int64_t user_id) {
     Stmt s("INSERT OR IGNORE INTO ga_event_organizers (event_id, user_id) VALUES (?, ?)");
     s.I(event_id).I(user_id).Exec();

@@ -62,9 +62,18 @@ json Snapshot(const evs::Event& ev) {
     }
     out["players"] = players;
 
-    const int turn = ev.state == "picking"
-        ? evd::NextTurn(draft, ev.first_pick_slot, EventService::TeamCap(ev.queue_id)) : 0;
-    out["turn"] = turn != 0 ? json(turn) : json(nullptr);
+    // Most recent pick: the non-captain team member with the highest pick_seq.
+    out["last_pick"] = nullptr;
+    const evd::Player* last = nullptr;
+    for (const auto& p : draft)
+        if ((p.slot == 1 || p.slot == 2) && !p.captain && p.pick_seq > 0 &&
+            (!last || p.pick_seq > last->pick_seq))
+            last = &p;
+    if (last) {
+        const int64_t by = last->slot == 1 ? c1 : c2;
+        out["last_pick"] = json{{"user_id", last->user_id}, {"slot", last->slot},
+                                {"by", by != 0 ? json(by) : json(nullptr)}};
+    }
 
     out["maps"] = evs::Maps(ev.id);
     json matches = json::array();
@@ -133,11 +142,9 @@ std::optional<Reply> Handle(const std::string& path, const nlohmann::json& body)
         if (path == "/event/withdraw")
             return Mutated(EventService::Withdraw(token, user,
                                body.value("target_user_id", user)), token);
-        if (path == "/event/captains")
-            return Mutated(EventService::SetCaptains(token, user,
-                               body.value("captain1", static_cast<int64_t>(0)),
-                               body.value("captain2", static_cast<int64_t>(0)),
-                               body.value("first_pick", 1)), token);
+        if (path == "/event/captain")
+            return Mutated(EventService::SetCaptain(token, user, body.value("slot", 0),
+                               body.value("captain", static_cast<int64_t>(0))), token);
         if (path == "/event/move")
             return Mutated(EventService::Move(token, user,
                                body.value("target_user_id", static_cast<int64_t>(0)),

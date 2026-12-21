@@ -47,8 +47,7 @@ MoveError CheckMove(bool organizer, int captain_slot, bool picking,
         const int from = target->slot;
         if (target_bucket == captain_slot) {
             if (from != kPool && from != kBench) return MoveError::NotAllowed;
-            if (NextTurn(players, first_pick_slot, team_cap) != captain_slot)
-                return MoveError::NotYourTurn;
+            // Pick order is not enforced: captains are trusted to take turns.
         } else if (target_bucket == kBench) {
             if (from != kPool && from != captain_slot) return MoveError::NotAllowed;
         } else if (target_bucket == kPool) {

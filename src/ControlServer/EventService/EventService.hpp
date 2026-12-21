@@ -52,8 +52,8 @@ public:
     static Result Signup(const std::string& token, int64_t actor, int classes_mask, bool point_tank,
                          bool paingunner);
     static Result Withdraw(const std::string& token, int64_t actor, int64_t target);
-    static Result SetCaptains(const std::string& token, int64_t actor, int64_t captain1,
-                              int64_t captain2, int first_pick);
+    // Make `captain` the captain of team `slot` (1|2); 0 clears that slot.
+    static Result SetCaptain(const std::string& token, int64_t actor, int slot, int64_t captain);
     static Result Move(const std::string& token, int64_t actor, int64_t target, int bucket);
     static Result Reset(const std::string& token, int64_t actor, const std::string& what);
     static Result Settings(const std::string& token, int64_t actor, const SettingsPatch& patch);
