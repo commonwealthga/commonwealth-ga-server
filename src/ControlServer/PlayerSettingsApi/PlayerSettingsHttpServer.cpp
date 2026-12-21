@@ -8,6 +8,7 @@
 #include "lib/nlohmann/json.hpp"
 #include "src/ControlServer/ChatSession/ChatCommand.hpp"
 #include "src/ControlServer/Database/Database.hpp"
+#include "src/ControlServer/EventService/EventApi.hpp"
 #include "src/ControlServer/Logger.hpp"
 #include "src/ControlServer/MatchmakingService/MatchmakingService.hpp"
 #include "src/ControlServer/PlayerSessionStore/PlayerSessionStore.hpp"
@@ -153,6 +154,12 @@ private:
             return;
         }
 
+        // Community events: read routes carry no user (anyone may view one).
+        if (req.path.rfind("/event/", 0) == 0) {
+            handle_event(req.path, body);
+            return;
+        }
+
         const int64_t user_id = body.value("user_id", static_cast<int64_t>(0));
         if (user_id <= 0) {
             send_response(400, "Bad Request", R"({"error":"missing user_id"})");
@@ -168,6 +175,24 @@ private:
             return;
         }
         send_response(404, "Not Found", R"({"error":"unknown path"})");
+    }
+
+    void handle_event(const std::string& path, const nlohmann::json& body) {
+        const auto reply = EventApi::Handle(path, body);
+        if (!reply) {
+            send_response(404, "Not Found", R"({"error":"unknown path"})");
+            return;
+        }
+        const char* reason = "OK";
+        switch (reply->status) {
+            case 200: reason = "OK"; break;
+            case 400: reason = "Bad Request"; break;
+            case 403: reason = "Forbidden"; break;
+            case 404: reason = "Not Found"; break;
+            case 409: reason = "Conflict"; break;
+            default:  reason = "Internal Server Error"; break;
+        }
+        send_response(reply->status, reason, reply->body.dump());
     }
 
     // A preference is two things: what the account keeps (the database), and

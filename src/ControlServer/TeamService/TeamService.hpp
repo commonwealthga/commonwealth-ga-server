@@ -93,6 +93,16 @@ public:
 
     static bool IsTeamed(const std::string& session_guid);
 
+    // Event drafts (EventService): put `member_guids` into the team led by
+    // `leader_guid`, creating it if needed. Idempotent. Members of other teams
+    // leave them first; a leader who sits in someone else's team leaves it.
+    static void FormTeam(const std::string& leader_guid,
+                         const std::vector<std::string>& member_guids);
+
+    // Removes the player from their team (promote/disband as needed).
+    // Returns false if they weren't in one.
+    static bool RemoveFromTeam(const std::string& session_guid);
+
     // Session guids of every member of the caller's team, including the
     // caller. Empty when they aren't in one. Used by the Team chat channel to
     // resolve recipients.

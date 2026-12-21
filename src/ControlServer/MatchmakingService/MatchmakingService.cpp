@@ -14,6 +14,7 @@
 #include <cstdlib>
 #include <functional>
 #include <limits>
+#include "src/ControlServer/EventService/EventService.hpp"
 #include <random>
 
 // ---------------------------------------------------------------------------
@@ -602,6 +603,8 @@ void MatchmakingService::AddParty(uint32_t queue_id, const QueuedParty& party) {
     parties.erase(std::remove_if(parties.begin(), parties.end(),
         [&](const QueuedParty& p) { return p.party_id == party.party_id; }), parties.end());
     parties.push_back(party);
+    // Community event side? Event teams only ever meet their own event's other side.
+    EventService::StampParty(queue_id, parties.back());
 
     // Stamp current ratings for the queued class (design 2026-07-12 MMR
     // nudge). Folds run at MISSION_ENDED, so re-queuing players are fresh.
@@ -697,6 +700,25 @@ bool MatchmakingService::RemoveParty(uint64_t party_id) {
         return true;
     }
     return false;
+}
+
+std::vector<QueuedParty> MatchmakingService::RemoveEventParties(int64_t event_id) {
+    std::vector<QueuedParty> removed;
+    for (auto& [queue_id, q] : queues_) {
+        auto& parties = q.parties;
+        bool any = false;
+        for (auto it = parties.begin(); it != parties.end();) {
+            if (it->event_id == event_id) {
+                removed.push_back(*it);
+                it = parties.erase(it);
+                any = true;
+            } else {
+                ++it;
+            }
+        }
+        if (any && q.delayed_pop) MaybeResetDelayedPop(q, "leave", "");
+    }
+    return removed;
 }
 
 void MatchmakingService::RemovePlayer(const std::string& session_guid) {
@@ -1214,7 +1236,11 @@ void MatchmakingService::TryPop(uint32_t queue_id, bool delay_elapsed) {
                     queue.recent_maps.pop_back();
             }
         } else {
-            auto picked = PickRandomMapPoolEntryForCount(queue_id, (int)result->session_guids.size());
+            // A community event match plays the event's maps, not the queue pool.
+            std::optional<MapModeSpec> picked;
+            if (result->event_id != 0) picked = EventService::ChooseMap(result->event_id);
+            if (!picked)
+                picked = PickRandomMapPoolEntryForCount(queue_id, (int)result->session_guids.size());
             if (!picked) {
                 Logger::Log("matchmaking",
                     "[Matchmaking] Queue %u rule wants spawn but map_pool empty — skipping pop\n", queue_id);

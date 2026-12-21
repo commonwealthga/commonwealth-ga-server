@@ -8,6 +8,8 @@
 #include "src/ControlServer/Constants/GameTypes.h"
 #include "src/ControlServer/Database/Database.hpp"
 #include "src/ControlServer/Logger.hpp"
+#include "src/ControlServer/ChatSession/ChatSession.hpp"
+#include "src/ControlServer/EventService/EventService.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -163,6 +165,12 @@ void TeamService::RequestInvite(const std::string& inviter_guid,
     if (!target) {
         TcpSession::DeliverTeamSystemMessage(inviter_guid, MSG_PLAYER_NOT_ONLINE,
                                              target_player_name);
+        return;
+    }
+
+    // A captain's invite is a draft pick: out of turn / full team is refused.
+    if (const auto refusal = EventService::CheckInvite(inviter_guid, target->session_guid)) {
+        ChatSession::SystemMessageToGuid(inviter_guid, *refusal);
         return;
     }
 
@@ -338,6 +346,9 @@ void TeamService::AcceptInvite(const std::string& invitee_guid) {
         TcpSession::DeliverTeamSystemMessage(guid, MSG_JOINED_TEAM, invitee->player_name);
     BroadcastRoster(team_id);
 
+    // A captain's accepted invite is a draft pick on the website too.
+    EventService::OnInviteAccepted(inv.inviter_guid, invitee_guid);
+
     // Join-in-progress: if the team is already inside a PARTY_LOCKED mission,
     // give the new member a "mission is ready" popup into it.
     MaybeRouteInviteeIntoTeamMatch(inv.inviter_guid, invitee_guid);
@@ -396,6 +407,8 @@ void TeamService::HandleLeave(const std::string& session_guid) {
     // Leave path.
     if (!LeaveCurrentTeam(session_guid))
         TcpSession::DeliverTeamSystemMessage(session_guid, MSG_NOT_IN_A_TEAM, "");
+    else
+        EventService::OnLeftTeamInGame(session_guid);
 }
 
 void TeamService::PromoteLeader(const std::string& requester_guid, int64_t target_character_id) {
@@ -445,7 +458,7 @@ void TeamService::KickMember(const std::string& requester_guid, int64_t target_c
         target_guid = it->session_guid;
     }
 
-    LeaveCurrentTeam(target_guid);
+    if (LeaveCurrentTeam(target_guid)) EventService::OnLeftTeamInGame(target_guid);
 }
 
 bool TeamService::LeaveCurrentTeam(const std::string& session_guid) {
@@ -601,6 +614,93 @@ void TeamService::HandleDisconnect(const std::string& session_guid) {
 void TeamService::HandleVoluntaryExit(const std::string& session_guid) {
     CancelInvitesFor(session_guid);
     LeaveCurrentTeam(session_guid);
+    EventService::OnPlayerLeft(session_guid);
+}
+
+bool TeamService::RemoveFromTeam(const std::string& session_guid) {
+    return LeaveCurrentTeam(session_guid);
+}
+
+void TeamService::FormTeam(const std::string& leader_guid,
+                           const std::vector<std::string>& member_guids) {
+    struct Wanted { std::string guid; std::string name; int64_t character_id; uint32_t profile_id; };
+    const auto leader = PlayerSessionStore::GetByGuid(leader_guid);
+    if (!leader) return;
+
+    std::vector<Wanted> wanted;
+    for (const auto& g : member_guids) {
+        if (g == leader_guid) continue;
+        if (std::any_of(wanted.begin(), wanted.end(), [&](const Wanted& w) { return w.guid == g; })) continue;
+        const auto s = PlayerSessionStore::GetByGuid(g);
+        if (!s) continue;
+        wanted.push_back({g, s->player_name, s->selected_character_id, s->selected_profile_id});
+    }
+    if (wanted.empty()) return;
+
+    // Who has to leave a foreign team first.
+    bool leader_in_foreign_team = false;
+    std::vector<std::string> to_leave;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        Team* lt = FindTeamByMemberLocked(leader_guid);
+        leader_in_foreign_team = lt && lt->leader_guid != leader_guid;
+        for (const auto& w : wanted) {
+            Team* wt = FindTeamByMemberLocked(w.guid);
+            if (wt && (leader_in_foreign_team || wt != lt)) to_leave.push_back(w.guid);
+        }
+    }
+    if (leader_in_foreign_team) LeaveCurrentTeam(leader_guid);
+    for (const auto& g : to_leave) LeaveCurrentTeam(g);
+
+    uint64_t team_id = 0;
+    std::vector<std::string> existing;           // members present before this call
+    std::vector<const Wanted*> added;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        Team* team = FindTeamByMemberLocked(leader_guid);
+        if (!team) {
+            Team fresh;
+            fresh.id = next_team_id_++;
+            fresh.leader_guid = leader_guid;
+            TeamMember lm;
+            lm.session_guid = leader_guid;
+            lm.character_id = leader->selected_character_id;
+            lm.player_name  = leader->player_name;
+            lm.profile_id   = leader->selected_profile_id;
+            fresh.members.push_back(std::move(lm));
+            teams_.push_back(std::move(fresh));
+            team = &teams_.back();
+        }
+        team_id = team->id;
+        for (const auto& m : team->members) existing.push_back(m.session_guid);
+        for (const auto& w : wanted) {
+            if (std::any_of(team->members.begin(), team->members.end(),
+                    [&](const TeamMember& m) { return m.session_guid == w.guid; })) continue;
+            TeamMember m;
+            m.session_guid = w.guid;
+            m.character_id = w.character_id;
+            m.player_name  = w.name;
+            m.profile_id   = w.profile_id;
+            team->members.push_back(std::move(m));
+            added.push_back(&w);
+        }
+    }
+    if (added.empty()) return;
+
+    // Composition changed: any queued entry for the team or the newcomers dies.
+    DequeueForCompositionChange(leader_guid);
+    for (const auto* w : added) DequeueForCompositionChange(w->guid);
+
+    Logger::Log("event", "[event] formed team #%llu leader=%s +%zu member(s)\n",
+        (unsigned long long)team_id, leader->player_name.c_str(), added.size());
+
+    for (const auto* w : added) {
+        for (const auto& g : existing)
+            TcpSession::DeliverTeamSystemMessage(g, MSG_JOINED_TEAM, w->name);
+        existing.push_back(w->guid);
+    }
+    BroadcastRoster(team_id);
+    for (const auto* w : added) MaybeRouteInviteeIntoTeamMatch(leader_guid, w->guid);
 }
 
 // ---------------------------------------------------------------------------

@@ -703,6 +703,10 @@ CS_CPP_SOURCES= \
 	$(CS_SRC_DIR)/OpenWorldTravel/OpenWorldTravel.cpp \
 	$(CS_SRC_DIR)/QuestStore/QuestStore.cpp \
 	$(CS_SRC_DIR)/TeamService/TeamService.cpp \
+	$(CS_SRC_DIR)/EventService/EventDraft.cpp \
+	$(CS_SRC_DIR)/EventService/EventStore.cpp \
+	$(CS_SRC_DIR)/EventService/EventService.cpp \
+	$(CS_SRC_DIR)/EventService/EventApi.cpp \
 	$(CS_SRC_DIR)/MmrService/MmrService.cpp \
 	$(CS_SRC_DIR)/MatchmakingService/MmrSwap.cpp \
 	$(CS_SRC_DIR)/MatchmakingService/MatchmakingService.cpp \

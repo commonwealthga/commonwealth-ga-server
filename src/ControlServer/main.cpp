@@ -1,4 +1,5 @@
 #include "src/ControlServer/Logger.hpp"
+#include "src/ControlServer/EventService/EventService.hpp"
 #include <chrono>
 #include "src/ControlServer/Config/ControlServerConfig.hpp"
 #include <map>
@@ -775,6 +776,8 @@ int main(int argc, char* argv[]) {
                 result.map_name, result.game_mode, *port, 0, /*is_home_map=*/false,
                 /*queue_id=*/queue_id, /*predecessor_instance_id=*/0,
                 access_str, owner_csv, /*node_id=*/placement.node_id);
+            if (result.event_id != 0 && instance_id != 0)
+                EventService::OnMatchSpawned(result.event_id, instance_id, result.map_name);
 
             // Register pending match BEFORE Spawn so the unwind path on a
             // spawn-failure (and the symmetric IPC-disconnect-before-READY
@@ -1068,6 +1071,7 @@ int main(int argc, char* argv[]) {
     MatchmakingService::SetIoContext(&io);
     // TeamService schedules its invite-expiry timers on the same io_context.
     TeamService::SetIoContext(&io);
+    EventService::Init(&io);
 
     Logger::Log("main", "Binding TCP listener on port %d\n", (int)cfg.tcp_port);
     // Bind TCP listener (GA client connections)

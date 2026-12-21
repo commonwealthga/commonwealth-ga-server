@@ -72,6 +72,10 @@ public:
     // pending/ready state (a popped party is past the dequeue point).
     static bool RemoveParty(uint64_t party_id);
 
+    // Remove every queued party stamped for this community event; returns the
+    // removed parties so the caller can tell their members.
+    static std::vector<QueuedParty> RemoveEventParties(int64_t event_id);
+
     // Remove the party CONTAINING this guid from its queue (parties are atomic)
     // AND scrub the guid from pending matches + ready reservations. Used by
     // generic per-session cleanup (disconnect, relogin, match cancel, leave).

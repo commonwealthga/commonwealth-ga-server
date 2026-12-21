@@ -1,4 +1,5 @@
 #include "src/ControlServer/IpcServer/IpcServer.hpp"
+#include "src/ControlServer/EventService/EventService.hpp"
 #include "src/ControlServer/IpcServer/SocketFramePipe.hpp"
 #include "src/ControlServer/Logger.hpp"
 #include "src/ControlServer/InstanceRegistry/InstanceRegistry.hpp"
@@ -591,6 +592,7 @@ private:
             int64_t inst_id = j.value("instance_id", (int64_t)0);
             if (inst_id == 0) inst_id = instance_id_;  // fallback to validated id
             int64_t successor = InstanceRegistry::MarkMissionEnded(inst_id);
+            EventService::OnMatchEnded(inst_id);   // community event bookkeeping (no-op otherwise)
             Logger::Log("ipc", "[IpcServer] MISSION_ENDED: parent=%lld successor=%lld\n",
                 (long long)inst_id, (long long)successor);
 

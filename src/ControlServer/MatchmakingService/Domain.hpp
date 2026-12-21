@@ -75,6 +75,11 @@ struct QueuedParty {
     std::chrono::steady_clock::time_point joined_at{};  // earliest member join
     DifficultyScalar difficulty_override;
 
+    // Community event membership (EventService::StampParty). 0 = a plain party.
+    // An event side only ever pairs with the other side of the SAME event.
+    int64_t event_id   = 0;
+    int     event_side = 0;   // 1 | 2 (the event team the party is)
+
     size_t size() const { return members.size(); }
 };
 
@@ -237,6 +242,9 @@ struct MatchResult {
 
     // optional difficulty override
     DifficultyScalar difficulty_override;
+
+    // Set when the pair is a community event match (map/mode come from the event).
+    int64_t event_id = 0;
 };
 
 // ---------------------------------------------------------------------------

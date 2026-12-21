@@ -70,3 +70,60 @@ TEST(vs_owner_party_ids_are_both_sides) {
     CHECK(r.has_value());
     CHECK_EQ((int)r->consumed_party_ids.size(), 2);
 }
+
+// ---- Community events: event sides pair only with their own event ----------
+static QueuedParty Ev(QueuedParty p, int64_t event_id, int side) {
+    p.event_id = event_id;
+    p.event_side = side;
+    return p;
+}
+
+TEST(vs_event_parties_only_pair_each_other) {
+    auto cfg = VsCfg();
+    VersusSidesRule rule(&cfg);
+    auto r = rule.Evaluate({ Ev(Team(1, {A, M}, 0), 5, 2), Ev(Team(2, {A, M}, 1), 5, 1) }, {});
+    CHECK(r.has_value());
+    CHECK_EQ(r->event_id, (int64_t)5);
+}
+
+TEST(vs_event_party_never_pairs_with_plain_party) {
+    auto cfg = VsCfg();
+    VersusSidesRule rule(&cfg);
+    auto r = rule.Evaluate({ Ev(Team(1, {A, M}, 0), 5, 1), Solo(A, 1) }, {});
+    CHECK(!r.has_value());
+}
+
+TEST(vs_event_same_side_never_pairs) {
+    auto cfg = VsCfg();
+    VersusSidesRule rule(&cfg);
+    auto r = rule.Evaluate({ Ev(Team(1, {A}, 0), 5, 1), Ev(Solo(A, 1), 5, 1) }, {});
+    CHECK(!r.has_value());
+}
+
+TEST(vs_event_different_events_never_pair) {
+    auto cfg = VsCfg();
+    VersusSidesRule rule(&cfg);
+    auto r = rule.Evaluate({ Ev(Team(1, {A}, 0), 5, 1), Ev(Team(2, {A}, 1), 6, 2) }, {});
+    CHECK(!r.has_value());
+}
+
+TEST(vs_event_sides_pin_taskforces) {
+    auto cfg = VsCfg();
+    VersusSidesRule rule(&cfg);
+    QueuedParty side1 = Ev(Team(1, {A, M}, 1), 5, 1);   // waited LESS, still TF1
+    QueuedParty side2 = Ev(Team(2, {A}, 0), 5, 2);
+    auto r = rule.Evaluate({ side2, side1 }, {});
+    CHECK(r.has_value());
+    CHECK_EQ(r->task_force_assignments["t1_0"], 1);
+    CHECK_EQ(r->task_force_assignments["t2_0"], 2);
+}
+
+TEST(vs_plain_parties_unchanged_with_event_waiting) {
+    auto cfg = VsCfg();
+    VersusSidesRule rule(&cfg);
+    auto r = rule.Evaluate({ Ev(Team(1, {A}, 0), 5, 1), Solo(A, 1), Solo(M, 2) }, {});
+    CHECK(r.has_value());
+    CHECK_EQ(r->event_id, (int64_t)0);
+    CHECK_EQ((int)r->session_guids.size(), 2);
+    CHECK_EQ((int)r->task_force_assignments.count("t1_0"), 0);   // event party untouched
+}

@@ -10,6 +10,7 @@
 #include "src/ControlServer/MapGameInfo/MapGameInfo.hpp"
 #include "src/ControlServer/MatchmakingService/TicketInfoEncoder.hpp"
 #include "src/ControlServer/TeamService/TeamService.hpp"
+#include "src/ControlServer/EventService/EventService.hpp"
 #include "src/ControlServer/MatchmakingService/RuntimeStats.hpp"
 #include "src/ControlServer/MatchmakingService/RoleWeightedSplit.hpp"
 #include "src/ControlServer/MmrService/MmrService.hpp"
@@ -2374,6 +2375,8 @@ void TcpSession::handle_packet(const uint8_t* data, size_t length) {
 					selected_character_id_ = charInfo->id;
 					selected_profile_id_   = charInfo->profile_id;
 					PlayerSessionStore::SetSelectedCharacter(session_guid_, charInfo->id, charInfo->profile_id);
+					// Picked into a live community event? Put them back in their team.
+					EventService::OnPlayerSelected(user_id_);
 					// Top up this user's account-scoped inventory pool from
 					// ClassLoadouts.cpp. Idempotent — existing inventory rows
 					// keep their stable `inventory_id`. Gameplay devices stay
@@ -2658,6 +2661,11 @@ void TcpSession::handle_packet(const uint8_t* data, size_t length) {
 				}
 				if (cfg && party->size() > mm::MaxTeamSize(*cfg)) {
 					send_team_system_message(TeamService::MSG_TEAM_TOO_LARGE, "");
+					break;
+				}
+				if (EventService::IsMixedEventParty(matchQueueId, *party)) {
+					ChatSession::SystemMessageToGuid(session_guid_,
+						"*** Event team: everyone in your team must be on your event roster to queue. ***");
 					break;
 				}
 				MatchmakingService::AddParty(matchQueueId, *party);
