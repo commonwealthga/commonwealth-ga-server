@@ -392,14 +392,33 @@ EventService::Result EventService::Settings(const std::string& token, int64_t ac
     if (patch.queue_id) evs::SetQueue(ev->id, *patch.queue_id);
     if (patch.map_mode) evs::SetMapMode(ev->id, *patch.map_mode);
     if (patch.maps) {
+        // Keep "next" on the same map when it survives the edit (reorder, add, remove).
+        const auto old_maps = evs::Maps(ev->id);
+        int keep = 0;
+        if (!old_maps.empty()) {
+            const int old_next = old_maps[ev->next_map_index % (int)old_maps.size()];
+            const auto it = std::find(patch.maps->begin(), patch.maps->end(), old_next);
+            if (it != patch.maps->end()) keep = (int)(it - patch.maps->begin());
+        }
         evs::ReplaceMaps(ev->id, *patch.maps);
-        evs::SetNextMapIndex(ev->id, 0);
+        evs::SetNextMapIndex(ev->id, keep);
         // A pin that is no longer on the list is dropped with it.
         if (ev->pinned_map_game_id != 0 &&
             std::find(patch.maps->begin(), patch.maps->end(), (int)ev->pinned_map_game_id) == patch.maps->end())
             evs::SetPinnedMap(ev->id, 0);
     }
-    if (patch.pin_map) evs::SetPinnedMap(ev->id, *patch.pin_map);
+    if (patch.pin_map) {
+        const std::string mode = patch.map_mode ? *patch.map_mode : ev->map_mode;
+        if (mode == "rotation") {
+            // In list order, "play this next" moves the rotation to that spot.
+            evs::SetPinnedMap(ev->id, 0);
+            const auto it = std::find(final_maps.begin(), final_maps.end(), (int)*patch.pin_map);
+            if (*patch.pin_map != 0 && it != final_maps.end())
+                evs::SetNextMapIndex(ev->id, (int)(it - final_maps.begin()));
+        } else {
+            evs::SetPinnedMap(ev->id, *patch.pin_map);
+        }
+    }
     if (patch.first_pick) evs::SetFirstPick(ev->id, *patch.first_pick);
     evs::Touch(ev->id);
     return Result{};

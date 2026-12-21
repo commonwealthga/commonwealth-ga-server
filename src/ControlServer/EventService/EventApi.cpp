@@ -76,6 +76,11 @@ json Snapshot(const evs::Event& ev) {
     }
 
     out["maps"] = evs::Maps(ev.id);
+    // Position of the map the rotation plays next.
+    {
+        const auto n = (int)evs::Maps(ev.id).size();
+        out["next_map_index"] = n > 0 ? ev.next_map_index % n : 0;
+    }
     json matches = json::array();
     for (const auto& m : evs::Matches(ev.id))
         matches.push_back({{"instance_id", m.instance_id}, {"map_game_id", m.map_game_id},
