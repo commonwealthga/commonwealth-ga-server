@@ -219,7 +219,8 @@ static void ApplyDeviceEquipEffects(ATgDeployable* Deployable, int deviceId) {
 				"FROM asm_data_set_device_effect_groups deg "
 				"JOIN asm_data_set_effect_groups eg ON eg.effect_group_id = deg.effect_group_id "
 				"JOIN asm_data_set_effects e ON e.effect_group_id = deg.effect_group_id "
-				"WHERE deg.device_id = ? AND eg.lifetime_sec = 0";
+				"WHERE deg.device_id = ? AND eg.lifetime_sec = 0 "
+				"ORDER BY deg.id, eg.id, e.base_value, e.calc_method_value_id, e.prop_id, e.id";
 			if (sqlite3_prepare_v2(db, kSql, -1, &stmt, nullptr) == SQLITE_OK) {
 				sqlite3_bind_int(stmt, 1, deviceId);
 				while (sqlite3_step(stmt) == SQLITE_ROW) {

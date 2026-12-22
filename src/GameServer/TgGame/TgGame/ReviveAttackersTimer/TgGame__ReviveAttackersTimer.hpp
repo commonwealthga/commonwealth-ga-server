@@ -17,4 +17,12 @@ public:
 	static void RunWave(ATgGame* Game, bool bAttackers);
 };
 
+namespace WaveRevives {
+	void Reset(ATgGame* game);
+	void Tick();
+	void Register(ATgGame* game, AController* controller, bool attacker);
+	void Cancel(ATgGame* game, AController* controller);
+	void Disconnect(int32_t key);
+	bool Pending(ATgGame* game, AController* controller);
+}
 

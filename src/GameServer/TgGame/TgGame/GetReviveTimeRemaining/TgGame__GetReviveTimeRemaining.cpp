@@ -1,4 +1,5 @@
 #include "src/GameServer/TgGame/TgGame/GetReviveTimeRemaining/TgGame__GetReviveTimeRemaining.hpp"
+#include "src/GameServer/TgGame/TgGame/ReviveAttackersTimer/TgGame__ReviveAttackersTimer.hpp"
 #include "src/Utils/Logger/Logger.hpp"
 
 // Returns the number of seconds until the next wave revive fires for this controller.
@@ -9,7 +10,7 @@ int __fastcall TgGame__GetReviveTimeRemaining::Call(ATgGame* Game, void* edx, AC
 	LogCallBegin();
 
 	ATgRepInfo_Game* GRI = (ATgRepInfo_Game*)Game->GameReplicationInfo;
-	if (GRI == nullptr) {
+	if (!Controller || !GRI || WaveRevives::Pending(Game, Controller)) {
 		LogCallEnd();
 		return 0;
 	}
@@ -48,4 +49,3 @@ int __fastcall TgGame__GetReviveTimeRemaining::Call(ATgGame* Game, void* edx, AC
 	LogCallEnd();
 	return secs;
 }
-

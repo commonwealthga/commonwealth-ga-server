@@ -1,4 +1,5 @@
 #include "src/GameServer/Engine/World/BeginPlay/World__BeginPlay.hpp"
+#include "src/GameServer/TgGame/TgGame/ReviveAttackersTimer/TgGame__ReviveAttackersTimer.hpp"
 #include "src/GameServer/Engine/KismetDump/KismetDump.hpp"
 #include "src/GameServer/Engine/KismetWebDump/KismetWebDump.hpp"
 #include "src/GameServer/Engine/MapDataDumper/MapDataDumper.hpp"
@@ -13,6 +14,7 @@
 void __fastcall World__BeginPlay::Call(void *World, void *edx, void *Url, int bResetTime) {
 	LogCallBegin();
 
+	WaveRevives::Reset(nullptr);
 	Globals::Get().GWorld = World;
 
 	// Reload the override registry before any actor BeginPlay / LoadObjectConfig
@@ -48,4 +50,3 @@ void __fastcall World__BeginPlay::Call(void *World, void *edx, void *Url, int bR
 
 	LogCallEnd();
 }
-

@@ -1,4 +1,5 @@
 #include "src/GameServer/TgGame/TgGame/UnregisterForWaveRevive/TgGame__UnregisterForWaveRevive.hpp"
+#include "src/GameServer/TgGame/TgGame/ReviveAttackersTimer/TgGame__ReviveAttackersTimer.hpp"
 #include "src/Utils/Logger/Logger.hpp"
 
 // Removes the controller from both wave revive lists. Called from
@@ -8,6 +9,7 @@ void __fastcall TgGame__UnregisterForWaveRevive::Call(ATgGame* Game, void* edx, 
 		return;
 	}
 
+	WaveRevives::Cancel(Game, Controller);
 	TArray<AController*>* Lists[2] = { &Game->s_AttackerReviveList, &Game->s_DefenderReviveList };
 	const char* SideNames[2] = { "attacker", "defender" };
 	for (int s = 0; s < 2; s++) {

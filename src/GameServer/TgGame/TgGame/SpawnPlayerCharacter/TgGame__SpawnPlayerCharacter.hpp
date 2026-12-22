@@ -2,6 +2,26 @@
 
 #include "src/pch.hpp"
 #include "src/Utils/HookBase.hpp"
+#include <vector>
+
+// One synchronous SpawnPlayActor call. Nested joins restore the enclosing context.
+struct SpawnGear {
+	struct Row { int device, slot, quality, inventory; std::vector<int> mods; };
+	std::vector<Row> rows;
+	int preset = 1;
+	int64_t character = 0;
+	uint64_t generation = 0;
+	int32_t connection = 0;
+	bool Read(int32_t key);
+	struct Scope {
+		explicit Scope(SpawnGear* gear);
+		~Scope();
+		Scope(const Scope&) = delete;
+		Scope& operator=(const Scope&) = delete;
+	private:
+		SpawnGear* previous;
+	};
+};
 
 class TgGame__SpawnPlayerCharacter : public HookBase<
 	ATgPawn_Character*(__fastcall*)(ATgGame*, void*, ATgPlayerController*, FVector),
@@ -69,4 +89,3 @@ public:
 	static ATgDevice* GiveJetpack(ATgPawn_Character* Pawn, ATgRepInfo_Player* PlayerReplicationInfo, ATgPlayerController* PlayerController, int nInventoryId);
 	static ATgDevice* GiveAgonizer(ATgPawn_Character* Pawn, ATgRepInfo_Player* PlayerReplicationInfo, ATgPlayerController* PlayerController, int nInventoryId);
 };
-

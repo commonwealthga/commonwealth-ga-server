@@ -16,6 +16,13 @@ struct ClientConnectionData {
 	std::string SessionGuid;
 	PlayerInfo PlayerInfo;
 	struct PlayerInfo* pPlayerInfo = nullptr; // stable pointer into PlayerRegistry::by_guid_
+	// Lives and dies with this connection. No actor references survive teardown.
+	struct {
+		uint64_t registerGeneration = 0;
+		int pawnId = 0;
+		bool opportunityCarried = false;
+		float opportunityDueSince = 0.0f;
+	} combatPacing;
 };
 
 extern std::map <int32_t, ClientConnectionData> GClientConnectionsData;
@@ -48,4 +55,3 @@ extern std::unordered_map<uint64_t, UNetConnection*> GConnectionByAddr;
 inline void MarkConnectionClosed(UNetConnection* Connection) {
 	*(uint32_t*)((char*)Connection + 0x74) = 1; // USOCK_Closed
 }
-

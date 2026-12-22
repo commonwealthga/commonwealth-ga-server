@@ -16,6 +16,7 @@
 #include "src/GameServer/Utils/PerfProbe/PerfProbe.hpp"
 #include "src/GameServer/TgGame/_deployable_classify/DeployableClassify.hpp"
 #include "src/GameServer/Storage/ClientConnectionsData/ClientConnectionsData.hpp"
+#include "src/GameServer/Storage/PawnSessions/PawnSessions.hpp"
 #include "src/GameServer/Storage/ActiveSpectatorCount/ActiveSpectatorCount.hpp"
 #include "src/GameServer/Storage/TeamsData/TeamsData.hpp"
 #include "src/GameServer/GameModes/SuperAgent/SuperAgent.hpp"
@@ -2086,6 +2087,10 @@ void __fastcall UObject__ProcessEvent::Call(UObject* Object, void* edx, UFunctio
 			ATgPawn* Pawn = (ATgPawn*)Object;
 			Inventory::ClearTracking(Pawn);
 			Armor::ClearRecords(Pawn);
+			GPawnSessions.erase(Pawn);
+			for (auto& pair : GClientConnectionsData) {
+				if (pair.second.Pawn == Pawn) pair.second.Pawn = nullptr;
+			}
 		}
 		break;
 	}

@@ -1,4 +1,5 @@
 #include "src/GameServer/TgGame/TgGame/RegisterForWaveRevive/TgGame__RegisterForWaveRevive.hpp"
+#include "src/GameServer/TgGame/TgGame/ReviveAttackersTimer/TgGame__ReviveAttackersTimer.hpp"
 #include "src/GameServer/TgGame/TgGame/CalcAttackerReviveTime/TgGame__CalcAttackerReviveTime.hpp"
 #include "src/GameServer/TgGame/TgGame/CalcDefenderReviveTime/TgGame__CalcDefenderReviveTime.hpp"
 #include "src/GameServer/Engine/Actor/SetTimer/Actor__SetTimer.hpp"
@@ -7,7 +8,7 @@
 #include "src/Utils/Logger/Logger.hpp"
 
 void __fastcall TgGame__RegisterForWaveRevive::Call(ATgGame *Game, void *edx, AController *Controller) {
-	if (Controller == nullptr) {
+	if (!Game || Game->bGameEnded || !Controller || WaveRevives::Pending(Game, Controller)) {
 		return;
 	}
 
@@ -50,6 +51,7 @@ void __fastcall TgGame__RegisterForWaveRevive::Call(ATgGame *Game, void *edx, AC
 		}
 	}
 	List.Add(Controller);
+	if (!Game->s_UseCustomReviveTimer) WaveRevives::Register(Game, Controller, isAttacker);
 
 	if (Logger::IsChannelEnabled("revive")) {
 		const std::string ctrlName(Controller->GetName() ? Controller->GetName() : "<null>");

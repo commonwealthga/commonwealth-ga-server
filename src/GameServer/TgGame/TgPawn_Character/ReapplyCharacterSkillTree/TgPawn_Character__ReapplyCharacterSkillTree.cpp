@@ -219,7 +219,7 @@ void __fastcall TgPawn_Character__ReapplyCharacterSkillTree::Call(ATgPawn_Charac
 		"FROM asm_data_set_skill_effect_groups seg "
 		"LEFT JOIN asm_data_set_effect_groups eg "
 		"  ON eg.effect_group_id = seg.effect_group_id "
-		"WHERE seg.skill_group_id = ? AND seg.skill_id = ?",
+		"WHERE seg.skill_group_id = ? AND seg.skill_id = ? ORDER BY seg.id, eg.id",
 		-1, &stmt, nullptr);
 	if (rc != SQLITE_OK || !stmt) {
 		Logger::Log("skills", "[Reapply] prepare failed: %s — armor-only\n", sqlite3_errmsg(db));

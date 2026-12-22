@@ -233,7 +233,7 @@ UTgEffectGroup* BuildEffectGroup(int egId, int egType) {
 			"situational_value, stack_count_max, buff_value, contagion_flag, "
 			"device_specific_flag, posture_type_value_id, health, icon_id, "
 			"target_fx_id, fx_display_group_res_id "
-			"FROM asm_data_set_effect_groups WHERE effect_group_id = ? LIMIT 1",
+			"FROM asm_data_set_effect_groups WHERE effect_group_id = ? ORDER BY id LIMIT 1",
 			-1, &stmt, nullptr);
 		if (rc == SQLITE_OK) {
 			sqlite3_bind_int(stmt, 1, egId);
@@ -292,7 +292,7 @@ UTgEffectGroup* BuildEffectGroup(int egId, int egType) {
 		int rc = sqlite3_prepare_v2(db,
 			"SELECT class_res_id, prop_id, base_value, min_value, max_value, "
 			"calc_method_value_id, property_value_id, apply_on_interval_flag "
-			"FROM asm_data_set_effects WHERE effect_group_id = ?",
+			"FROM asm_data_set_effects WHERE effect_group_id = ? ORDER BY id",
 			-1, &stmt, nullptr);
 		if (rc == SQLITE_OK) {
 			sqlite3_bind_int(stmt, 1, egId);
@@ -672,4 +672,3 @@ UTgEffectGroup* __fastcall TgDeviceFire__GetEffectGroup::Call(UTgDeviceFire* pTh
 
 	return nullptr;
 }
-

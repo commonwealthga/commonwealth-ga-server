@@ -17,7 +17,9 @@
 // UClientConnection::SendMarshal, then FlushNet inline. This is the per-event
 // + FlushNet pattern the user empirically verified delivers to the client
 // without the channel-queue stalls we hit when we tried to batch marshals
-// outside the engine path.
+// outside the engine path. Only a live, same-owner player pawn with an open
+// marshal channel is forwarded. The periodic CombatMessageFlusher does not
+// dispatch through this hook; it enqueues on the normal channel queue only.
 //
 // Calling convention is __thiscall:
 //   ECX        = ATgPawn_Character* (this = recipient pawn)
