@@ -17,8 +17,8 @@
 // != 0). Net result: AfterShock Launcher grenades are immortal and can be
 // re-detonated for repeated damage.
 //
-// This hook reinstates retail's LifeSpan = s_fPersistTime, scoped to the
-// grenades this detonation just fired. See the .cpp for the full chain.
+// This hook runs DestroyIt on each grenade that fired. LifeSpan = s_fPersistTime
+// alone left it re-detonatable until the 0.5s persist time ran out.
 class TgDevice__ServerDetonate : public HookBase<
     bool(__fastcall*)(ATgDevice*, void*, int),
     0x10a20580,

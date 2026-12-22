@@ -272,7 +272,8 @@ static const std::vector<GearSlot> kAssault = WithConsumables({
     { 1994,  3,  SVID_SPECIALTY,  Q_EPIC,   Mods::Letters("xxx", "ddd", false)},  // tremor
     { 1994,  3,  SVID_SPECIALTY,  Q_EPIC,   Mods::Letters("xxx", "ppp", false)},  // tremor
     { 1994,  3,  SVID_SPECIALTY,  Q_EPIC,   Mods::Letters("ddd", "ddd", true)},  // tremor
-    // { 2202,  3,  SVID_SPECIALTY,  Q_EPIC,   Mods::Letters("ddd", "ddd", true)},  // aftershock
+    { 2202,  3,  SVID_SPECIALTY,  Q_EPIC,   Mods::Letters("ddd", "ddd", true)},  // aftershock
+    { 2202,  3,  SVID_SPECIALTY,  Q_EPIC,   Mods::Letters("xxx", "ddd", false)},  // aftershock
 
     { 7031,  5,  SVID_JETPACK,    Q_EPIC,   Mods::Letters("ppp", "ppp", false) },  // Assault Crescent Jetpack
     { 6076,  5,  SVID_JETPACK,    Q_EPIC,   Mods::Letters("ppp", "ppp", false) },  // Assault Combat Jetpack
