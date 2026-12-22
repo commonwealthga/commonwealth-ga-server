@@ -4,6 +4,7 @@
 #include "src/GameServer/Utils/ClassPreloader/ClassPreloader.hpp"
 #include "src/GameServer/TgGame/TgPlayerActions/Markers/Markers.hpp"
 #include <cstdint>
+#include <cstring>
 #include <unordered_map>
 
 bool Actor__GetOptimizedRepList::bRepListCached = false;
@@ -2521,6 +2522,76 @@ static void ResolveRepListProperties() {
 }
 
 
+namespace {
+
+constexpr int kFlashArraySlots = 0x20;
+
+static_assert(sizeof(int) == 4 && sizeof(float) == 4 && sizeof(FVector) == 12,
+	"flash value arrays must be packed 32-bit words (FVector = X/Y/Z floats)");
+
+#if defined(__GNUC__) && !defined(__clang__)
+// MinGW builds this DLL without an optimization level; keep just this hot
+// comparison loop optimized without changing options for the rest of the TU.
+#define TG_REP_VALUE_HELPER_OPT __attribute__((optimize("O2")))
+#else
+#define TG_REP_VALUE_HELPER_OPT
+#endif
+
+// DO_REP_ARRAY's scalar/vector NEQ overloads are out-of-line calls. For the six
+// fixed 32-slot flash value arrays, compare each slot's raw 32-bit words in one
+// optimized loop with the same semantics: null property emits nothing, a
+// CPF_Config property on a freshly opened channel force-emits indices 0..31,
+// otherwise only differing slots are emitted in ascending order (so cleared
+// tail slots still replicate). Float and FVector slots are compared bitwise,
+// matching NEQ(float&) and NEQ(FVector&). Returns the advanced output cursor.
+template <typename T>
+static TG_REP_VALUE_HELPER_OPT int* EmitChangedValueArray(
+	const T* __restrict current, const T* __restrict previous, UProperty* property,
+	int* __restrict out, int channelAddress)
+{
+	static_assert(sizeof(T) % sizeof(std::uint32_t) == 0, "slot must be whole 32-bit words");
+	if (property == nullptr) return out;
+
+	const unsigned char* propertyBytes = reinterpret_cast<const unsigned char*>(property);
+	const int baseRepIndex = static_cast<int>(*reinterpret_cast<const short*>(propertyBytes + 0x5e));
+	const unsigned char* channelBytes =
+		reinterpret_cast<const unsigned char*>(static_cast<std::uintptr_t>(channelAddress));
+	const bool forceAllElements =
+		*reinterpret_cast<const int*>(channelBytes + 0x4c) == -1 &&
+		(*reinterpret_cast<const unsigned int*>(propertyBytes + 0x4c) & 0x4000u) != 0;
+	if (forceAllElements) {
+		for (int i = 0; i < kFlashArraySlots; ++i) out[i] = baseRepIndex + i;
+		return out + kFlashArraySlots;
+	}
+
+	constexpr int wordsPerSlot = static_cast<int>(sizeof(T) / sizeof(std::uint32_t));
+	const unsigned char* currentBytes = reinterpret_cast<const unsigned char*>(current);
+	const unsigned char* previousBytes = reinterpret_cast<const unsigned char*>(previous);
+	int emitted = 0;
+	for (int i = 0; i < kFlashArraySlots; ++i) {
+		bool differs = false;
+		for (int word = 0; word < wordsPerSlot; ++word) {
+			const int byteOffset =
+				(i * wordsPerSlot + word) * static_cast<int>(sizeof(std::uint32_t));
+			std::uint32_t currentWord = 0;
+			std::uint32_t previousWord = 0;
+			std::memcpy(&currentWord, currentBytes + byteOffset, sizeof(currentWord));
+			std::memcpy(&previousWord, previousBytes + byteOffset, sizeof(previousWord));
+			if (currentWord != previousWord) {
+				differs = true;
+				break;
+			}
+		}
+		if (differs) out[emitted++] = baseRepIndex + i;
+	}
+	return out + emitted;
+}
+
+#undef TG_REP_VALUE_HELPER_OPT
+
+}  // namespace
+
+
 int* __fastcall Actor__GetOptimizedRepList::Call(void* thisxx, void* edx_dummy, int param_1, void* param_2, int* param_3, int* param_4, int param_5) {
 	// -markers glow route: send AActor::Owner as NULL for the effect managers
 	// we spawn, and ONLY those. The client's effect-form updater resolves its
@@ -3205,13 +3276,17 @@ int* __fastcall Actor__GetOptimizedRepList::Call(void* thisxx, void* edx_dummy, 
 			DO_REP(ATgPawn, r_nXp, IntProperty_TgGame_TgPawn_r_nXp);
 		}
 		if ((isAuthority)/* && bNetDirty*/) {
-			DO_REP_ARRAY(0x20, ATgPawn, r_nFlashEvent, IntProperty_TgGame_TgPawn_r_nFlashEvent);
-			DO_REP_ARRAY(0x20, ATgPawn, r_nFlashFireInfo, IntProperty_TgGame_TgPawn_r_nFlashFireInfo);
+			// Six flash value arrays use the optimized bit-exact helper; the scalar
+			// queue index stays between them to keep the generated wire order.
+			ATgPawn* currentPawn = (ATgPawn*)actor;
+			ATgPawn* recentPawn = (ATgPawn*)recent;
+			param_3 = EmitChangedValueArray(currentPawn->r_nFlashEvent, recentPawn->r_nFlashEvent, IntProperty_TgGame_TgPawn_r_nFlashEvent, param_3, param_5);
+			param_3 = EmitChangedValueArray(currentPawn->r_nFlashFireInfo, recentPawn->r_nFlashFireInfo, IntProperty_TgGame_TgPawn_r_nFlashFireInfo, param_3, param_5);
 			DO_REP(ATgPawn, r_nFlashQueIndex, IntProperty_TgGame_TgPawn_r_nFlashQueIndex);
-			DO_REP_ARRAY(0x20, ATgPawn, r_vFlashLocation, StructProperty_TgGame_TgPawn_r_vFlashLocation);
-			DO_REP_ARRAY(0x20, ATgPawn, r_vFlashRayDir, StructProperty_TgGame_TgPawn_r_vFlashRayDir);
-			DO_REP_ARRAY(0x20, ATgPawn, r_vFlashRefireTime, FloatProperty_TgGame_TgPawn_r_vFlashRefireTime);
-			DO_REP_ARRAY(0x20, ATgPawn, r_vFlashSituationalAttack, IntProperty_TgGame_TgPawn_r_vFlashSituationalAttack);
+			param_3 = EmitChangedValueArray(currentPawn->r_vFlashLocation, recentPawn->r_vFlashLocation, StructProperty_TgGame_TgPawn_r_vFlashLocation, param_3, param_5);
+			param_3 = EmitChangedValueArray(currentPawn->r_vFlashRayDir, recentPawn->r_vFlashRayDir, StructProperty_TgGame_TgPawn_r_vFlashRayDir, param_3, param_5);
+			param_3 = EmitChangedValueArray(currentPawn->r_vFlashRefireTime, recentPawn->r_vFlashRefireTime, FloatProperty_TgGame_TgPawn_r_vFlashRefireTime, param_3, param_5);
+			param_3 = EmitChangedValueArray(currentPawn->r_vFlashSituationalAttack, recentPawn->r_vFlashSituationalAttack, IntProperty_TgGame_TgPawn_r_vFlashSituationalAttack, param_3, param_5);
 
 			DO_REP(ATgPawn, r_DistanceToPushback, FloatProperty_TgGame_TgPawn_r_DistanceToPushback);
 			DO_REP(ATgPawn, r_EffectManager, ObjectProperty_TgGame_TgPawn_r_EffectManager);
