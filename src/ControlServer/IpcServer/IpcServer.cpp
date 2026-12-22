@@ -511,6 +511,7 @@ private:
             row.device_id           = j.value("device_id", 0);
             row.detail              = j.value("detail", (int64_t)0);
             row.flags               = j.value("flags", 0);
+            row.objective_point     = j.value("objective_point", 0);
             if (row.event_type.empty()) return;
             const int64_t event_id = Database::InsertMatchEvent(row);
             // KILL piggybacks its assists; ASSIST.detail = kill rowid.

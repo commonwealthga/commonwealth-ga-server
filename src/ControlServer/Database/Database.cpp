@@ -1543,9 +1543,10 @@ int64_t Database::InsertMatchEvent(const MatchEventRow& row) {
 		"INSERT INTO ga_match_events (instance_id, ts, game_time, event_type,"
 		" actor_user_id, actor_character_id, actor_bot_id, actor_task_force,"
 		" target_user_id, target_character_id, target_bot_id, target_task_force,"
-		" owner_user_id, owner_character_id, device_id, detail, flags)"
+		" owner_user_id, owner_character_id, device_id, detail, flags,"
+		" objective_point)"
 		" VALUES (?, strftime('%s','now'), ?, ?,"
-		"  ?, ?, ?, ?,  ?, ?, ?, ?,  ?, ?, ?, ?, ?)",
+		"  ?, ?, ?, ?,  ?, ?, ?, ?,  ?, ?, ?, ?, ?,  ?)",
 		-1, &stmt, nullptr);
 	if (rc != SQLITE_OK || !stmt) {
 		Logger::Log("matchstats", "[DB] InsertMatchEvent prepare failed: %s\n",
@@ -1568,6 +1569,7 @@ int64_t Database::InsertMatchEvent(const MatchEventRow& row) {
 	BindIntOrNull(stmt, 14, row.device_id);
 	BindIdOrNull (stmt, 15, row.detail);
 	sqlite3_bind_int(stmt, 16, row.flags);
+	BindIntOrNull(stmt, 17, row.objective_point);
 	rc = sqlite3_step(stmt);
 	sqlite3_finalize(stmt);
 	if (rc != SQLITE_DONE) {

@@ -3,7 +3,6 @@
 #include "src/GameServer/Combat/SendCombatMessage/SendCombatMessage.hpp"
 #include "src/GameServer/Combat/MissionAlerts/SendAlert.hpp"
 #include "src/GameServer/Globals.hpp"
-#include "src/GameServer/Utils/ActorCache/ActorCache.hpp"
 #include "src/GameServer/Utils/ObjectCache/ObjectCache.hpp"
 #include "src/GameServer/Utils/ObjectClassCache/ObjectClassCache.hpp"
 #include "src/GameServer/TgGame/TgPawn/TrackBotHealing/TgPawn__TrackBotHealing.hpp"
@@ -834,21 +833,35 @@ void __fastcall TgEffect__TrackStats::Call(UTgEffect* /*Effect*/, void* /*edx*/,
 			const bool ticketMode =
 				ObjectClassCache::ClassNameContains(Game, "TgGame_Ticket");
 
-			for (ATgMissionObjective* Obj : ActorCache::MissionObjectives) {
+			// Scramble: a point is neutral until its capture ends the round, so
+			// nobody ever owns the live one. Both teams score for fighting on it.
+			const bool rotationMode =
+				ObjectClassCache::ClassNameContains(Game, "TgGame_PointRotation");
+
+			// Live list, not ActorCache: that one has no KOTH points and misses
+			// objectives spawned after map load.
+			ATgRepInfo_Game* GRI = Game
+				? (ATgRepInfo_Game*)Game->GameReplicationInfo : nullptr;
+			const int objectiveCount = GRI ? GRI->m_MissionObjectives.Count : 0;
+
+			for (int o = 0; o < objectiveCount; o++) {
+				ATgMissionObjective* Obj = GRI->m_MissionObjectives.Data[o];
 				if (!Obj || !Obj->r_bIsActive) continue;
+				if (rotationMode && Obj->r_bIsLocked) continue;
 				// Ticket-only: skip pre-capture neutral state. In other modes,
 				// trust the map-seeded ownership immediately.
 				if (ticketMode && !Obj->r_bHasBeenCapturedOnce) continue;
 				// Owned by attacker's team only (r_nOwnerTaskForce is the
 				// current owner; flips when captured).
-				if (Obj->r_nOwnerTaskForce != attackerTeam) continue;
+				if (!rotationMode && Obj->r_nOwnerTaskForce != attackerTeam) continue;
 				// Must have a collision proxy — covers TgMissionObjective_Proximity
 				// and its subclasses (e.g. TgMissionObjective_Escort). Check by
 				// class name; the proxy field offset is the same across the
 				// Proximity hierarchy but undefined on plain TgMissionObjective.
 				const std::string& ocname = ObjectClassCache::GetClassName(Obj->Class);
 				if (ocname.find("TgMissionObjective_Proximity") == std::string::npos &&
-				    ocname.find("TgMissionObjective_Escort")    == std::string::npos) continue;
+				    ocname.find("TgMissionObjective_Escort")    == std::string::npos &&
+				    ocname.find("TgBaseObjective_KOTH")         == std::string::npos) continue;
 				ATgMissionObjective_Proximity* PObj =
 					(ATgMissionObjective_Proximity*)Obj;
 				if (!PObj->s_CollisionProxy) continue;

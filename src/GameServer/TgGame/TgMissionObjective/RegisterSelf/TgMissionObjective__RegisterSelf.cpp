@@ -111,15 +111,18 @@ void __fastcall TgMissionObjective__RegisterSelf::Call(ATgMissionObjective* Obje
 		// moves.
 		Proxy->SetBase(Objective, FVector(0, 0, 0), nullptr, FName());
 
-		// Set cylinder dimensions from the objective's proximity settings
-		// float radius = (float)ProxObj->m_fProximityRadius * 10.f;
-		// float height = ProxObj->m_fProximityHeight * 10.f;
-		// if (radius <= 0.0f) radius = 512.0f;
-		// if (height <= 0.0f) height = 256.0f;
-		float radius = 250.0f;
-		UObject* Game = (UObject*)Globals::Get().GGameInfo;
-		bool bIsEscortGame = Game != nullptr && ObjectClassCache::ClassNameContains(Game, "TgGame_Escort");
-		float height = bIsEscortGame ? 200.0f : 70.0f;
+		// Size from the objective's config, in feet (16uu per foot); height is a
+		// half-height. Spawned objectives have no config loaded yet and get the
+		// fallbacks, as does the payload's height, which is 0 in the data.
+		float radius = (float)ProxObj->m_fProximityRadius * 16.0f;
+		if (radius <= 0.0f) radius = 250.0f;
+		// Fixed heights used before: 70 kept points on bridges from being
+		// captured from underneath.
+		// UObject* Game = (UObject*)Globals::Get().GGameInfo;
+		// bool bIsEscortGame = Game != nullptr && ObjectClassCache::ClassNameContains(Game, "TgGame_Escort");
+		// float height = bIsEscortGame ? 200.0f : 70.0f;
+		float height = ProxObj->m_fProximityHeight * 16.0f;
+		if (height <= 0.0f) height = bIsPayload ? 224.0f : 70.0f;
 
 		UCylinderComponent* Cylinder = (UCylinderComponent*)Proxy->CollisionComponent;
 		if (Cylinder != nullptr) {

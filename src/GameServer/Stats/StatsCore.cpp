@@ -49,4 +49,19 @@ StintStats* UserMatchStats::OpenStint() {
     return &stints_[open_key_];
 }
 
+void ObjectiveTracker::Reset(int holder) {
+    holder_ = holder;
+    last_status_ = (holder == kAttackers) ? 8 : (holder == kDefenders) ? 7 : 0;
+}
+
+ObjectiveOutcome ObjectiveTracker::Observe(int status) {
+    if (status == last_status_) return ObjectiveOutcome::None;
+    last_status_ = status;
+    if (status != 7 && status != 8) return ObjectiveOutcome::None;
+    const int side = (status == 8) ? kAttackers : kDefenders;
+    if (side == holder_) return ObjectiveOutcome::Defended;
+    holder_ = side;
+    return ObjectiveOutcome::Captured;
+}
+
 }  // namespace Stats

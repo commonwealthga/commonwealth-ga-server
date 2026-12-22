@@ -75,8 +75,9 @@ constexpr const char* MSG_MISSION_ENDED = "MISSION_ENDED";
 // first and writes its rowid into each ASSIST row's detail column.
 // All identity fields optional (0/absent = NULL): actor_user_id,
 // actor_character_id, actor_bot_id, actor_task_force, target_*,
-// owner_user_id, owner_character_id, device_id, detail, flags.
-//   { "type": "MATCH_EVENT", "instance_id": <int64>, "game_time": <float>,
+// owner_user_id, owner_character_id, device_id, detail, flags,
+// objective_point (OBJECTIVE_CAPTURED / OBJECTIVE_DEFENDED: which point).
+//   { "type": "MATCH_EVENT","instance_id": <int64>, "game_time": <float>,
 //     "event_type": "KILL", ..., "assists": [{...}] }
 constexpr const char* MSG_MATCH_EVENT = "MATCH_EVENT";
 

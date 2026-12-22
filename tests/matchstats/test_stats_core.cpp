@@ -89,3 +89,46 @@ TEST(open_stint_accumulators_visible_in_stints) {
     CHECK(u.Stints().at({100, 1}).capture_seconds > 2.4f);
     CHECK_EQ(u.Stints().at({100, 1}).beacon_spawns_used, 1);
 }
+
+using Stats::ObjectiveOutcome;
+using Stats::ObjectiveTracker;
+
+TEST(breach_defender_bar_reset_is_a_defense_not_a_capture) {
+    ObjectiveTracker t(ObjectiveTracker::kDefenders);
+    CHECK(t.Observe(7) == ObjectiveOutcome::None);      // map-load default status
+    CHECK(t.Observe(6) == ObjectiveOutcome::None);
+    CHECK(t.Observe(5) == ObjectiveOutcome::None);
+    CHECK(t.Observe(7) == ObjectiveOutcome::Defended);
+    CHECK(t.Observe(6) == ObjectiveOutcome::None);
+    CHECK(t.Observe(8) == ObjectiveOutcome::Captured);
+    CHECK_EQ(t.Holder(), ObjectiveTracker::kAttackers);
+}
+
+TEST(repeated_status_reports_once) {
+    ObjectiveTracker t(ObjectiveTracker::kDefenders);
+    t.Observe(6);
+    CHECK(t.Observe(8) == ObjectiveOutcome::Captured);
+    CHECK(t.Observe(8) == ObjectiveOutcome::None);
+    CHECK(t.Observe(10) == ObjectiveOutcome::None);
+}
+
+TEST(control_point_changes_hands) {
+    ObjectiveTracker t(ObjectiveTracker::kNeutral);
+    t.Observe(5);
+    CHECK(t.Observe(7) == ObjectiveOutcome::Captured);  // neutral → defenders
+    t.Observe(6);
+    CHECK(t.Observe(8) == ObjectiveOutcome::Captured);  // flipped
+    t.Observe(2);
+    CHECK(t.Observe(8) == ObjectiveOutcome::Defended);  // contested, held
+}
+
+TEST(rotation_point_can_be_taken_again_after_reset) {
+    ObjectiveTracker t(ObjectiveTracker::kNeutral);
+    t.Observe(6);
+    t.Observe(0);  // UC resets the point inside the capture call
+    CHECK(t.Observe(8) == ObjectiveOutcome::Captured);
+    t.Reset(ObjectiveTracker::kNeutral);
+    t.Observe(1);
+    t.Observe(6);
+    CHECK(t.Observe(8) == ObjectiveOutcome::Captured);
+}

@@ -5,7 +5,6 @@
 #include "sqlite3.h"
 #include "src/GameServer/Globals.hpp"
 #include "src/GameServer/Storage/PawnSessions/PawnSessions.hpp"
-#include "src/GameServer/Utils/ActorCache/ActorCache.hpp"
 #include "src/GameServer/Utils/ObjectClassCache/ObjectClassCache.hpp"
 #include "src/IpcClient/IpcClient.hpp"
 #include "src/Shared/IpcProtocol.hpp"
@@ -191,8 +190,12 @@ std::map<int, PendingDeath> g_pendingDeaths;  // keyed by victim r_nPawnId
 
 std::set<int> g_suppressDeath;  // r_nPawnId — team-change suicides
 
-// Objective capture-moment edge detection: objective id → last r_eStatus.
-std::map<int, int> g_lastObjStatus;
+// Keyed by actor: nObjectiveId is shared by every checkpoint of a push map.
+// Objectives live as long as the map, so the pointers stay valid.
+std::map<ATgMissionObjective*, Stats::ObjectiveTracker> g_objectives;
+
+// Set by Tick once the match has ended; the deciding capture lands before it.
+bool g_matchOver = false;
 
 float g_lastTick = 0.0f;
 constexpr float kTickInterval       = 0.25f;  // 4 Hz
@@ -331,6 +334,37 @@ Stats::StintStats* OpenStintOf(ATgPawn* P) {
     auto uit = g_users.find(lp.user_id);
     if (uit == g_users.end()) return nullptr;
     return uit->second.OpenStint();
+}
+
+// KOTH points (Scramble / Control) start neutral; all others defender-held.
+bool IsKothPoint(ATgMissionObjective* Obj) {
+    return ObjectClassCache::ClassNameContains(Obj, "TgBaseObjective_KOTH");
+}
+
+// Classes whose s_CollisionProxy is valid (RegisterSelf spawns it for these).
+bool IsCapturePoint(ATgMissionObjective* Obj) {
+    return ObjectClassCache::ClassNameContains(Obj, "TgMissionObjective_Proximity") ||
+           ObjectClassCache::ClassNameContains(Obj, "TgMissionObjective_Escort") ||
+           IsKothPoint(Obj);
+}
+
+ATgRepInfo_Game* GameRepInfo() {
+    ATgGame* Game = (ATgGame*)Globals::Get().GGameInfo;
+    return Game ? (ATgRepInfo_Game*)Game->GameReplicationInfo : nullptr;
+}
+
+// Checkpoint order for sequential objectives; KOTH points share one priority,
+// so those use their 1-based place in the objective list. Never 0 for a listed
+// point: a NULL objective_point marks rows from before this was recorded.
+int ObjectivePointOf(ATgMissionObjective* Obj) {
+    if (!IsKothPoint(Obj) && Obj->nPriority > 0) return Obj->nPriority;
+    ATgRepInfo_Game* GRI = GameRepInfo();
+    if (GRI) {
+        for (int i = 0; i < GRI->m_MissionObjectives.Count; i++) {
+            if (GRI->m_MissionObjectives.Data[i] == Obj) return i + 1;
+        }
+    }
+    return 1;
 }
 
 }  // namespace
@@ -915,34 +949,27 @@ void MatchStats::Tick() {
         }
     }
 
-    // 2. Objective capture/contest time + capture-moment detection.
-    //    Status (TgMissionObjective.uc enum): 2=PAUSED_CONTESTED,
-    //    5/6=INPROGRESS (def/att), 7/8=CAPTURED (def/att).
+    ATgGame* Game = (ATgGame*)Globals::Get().GGameInfo;
+    if (Game && Game->bGameEnded) g_matchOver = true;
+
+    // 2. Objective capture/contest seconds. The captures themselves come from
+    //    OnObjectiveStatus. Status (TgMissionObjective.uc enum):
+    //    2=PAUSED_CONTESTED, 5/6=INPROGRESS (def/att).
     if (dt <= 0.0f) return;
-    for (ATgMissionObjective* Obj : ActorCache::MissionObjectives) {
-        if (!Obj) continue;
-        const std::string& ocname = ObjectClassCache::GetClassName(Obj->Class);
-        if (ocname.find("TgMissionObjective_Proximity") == std::string::npos &&
-            ocname.find("TgMissionObjective_Escort")    == std::string::npos) continue;
+    // The live list, not ActorCache: that one has no KOTH points and misses
+    // objectives spawned after map load.
+    ATgRepInfo_Game* GRI = GameRepInfo();
+    if (!GRI) return;
+    for (int o = 0; o < GRI->m_MissionObjectives.Count; o++) {
+        ATgMissionObjective* Obj = GRI->m_MissionObjectives.Data[o];
+        if (!Obj || !IsCapturePoint(Obj)) continue;
         ATgMissionObjective_Proximity* PObj = (ATgMissionObjective_Proximity*)Obj;
         if (!PObj->s_CollisionProxy) continue;
 
         const int status = (int)Obj->r_eStatus;
-        int prev = -1;
-        {
-            auto it = g_lastObjStatus.find(Obj->nObjectiveId);
-            if (it != g_lastObjStatus.end()) prev = it->second;
-        }
-        g_lastObjStatus[Obj->nObjectiveId] = status;
-
         const bool advancing = (status == 5 || status == 6);
         const bool contested = (status == 2);
-        const bool justCaptured =
-            (status == 7 || status == 8) && prev != status && prev != -1;
-        // 8 = ATTACKER_CAPTURED → coalition 1 took it; 7 → coalition 2.
-        const int capturingCoalition = (status == 8) ? 1 : 2;
-
-        if (!advancing && !contested && !justCaptured) continue;
+        if (!advancing && !contested) continue;
 
         for (int i = 0; i < PObj->s_CollisionProxy->m_NearByPlayers.Count; i++) {
             ATgPawn* P = PObj->s_CollisionProxy->m_NearByPlayers.Data[i];
@@ -955,25 +982,68 @@ void MatchStats::Tick() {
             // both sides earn contest credit — blocker and blocked alike.
             if (advancing) s->capture_seconds += dt;
             if (contested) s->contest_seconds += dt;
-
-            if (justCaptured && P->PlayerReplicationInfo) {
-                ATgRepInfo_Player* PRI =
-                    (ATgRepInfo_Player*)P->PlayerReplicationInfo;
-                if (PRI->r_TaskForce &&
-                    (int)PRI->r_TaskForce->r_eCoalition == capturingCoalition) {
-                    s->objective_captures++;
-                    LivePlayer lp;
-                    if (ResolveLive(P, lp)) {
-                        nlohmann::json ev;
-                        ev["actor_user_id"]      = lp.user_id;
-                        ev["actor_character_id"] = lp.character_id;
-                        ev["actor_task_force"]   = lp.task_force;
-                        ev["detail"]             = (int64_t)Obj->nObjectiveId;
-                        EmitEvent(ev, "OBJECTIVE_CAPTURED");
-                    }
-                }
-            }
         }
+    }
+}
+
+void MatchStats::OnObjectiveNeutralized(ATgMissionObjective* Obj) {
+    if (!Obj) return;
+    g_objectives[Obj].Reset(Stats::ObjectiveTracker::kNeutral);
+}
+
+void MatchStats::OnObjectiveStatus(ATgMissionObjective* Obj, int status) {
+    if (!g_enabled || g_matchOver || !Obj || !IsCapturePoint(Obj)) return;
+
+    auto it = g_objectives.find(Obj);
+    if (it == g_objectives.end()) {
+        it = g_objectives.emplace(Obj, Stats::ObjectiveTracker(IsKothPoint(Obj)
+            ? Stats::ObjectiveTracker::kNeutral
+            : Stats::ObjectiveTracker::kDefenders)).first;
+    }
+    const Stats::ObjectiveOutcome outcome = it->second.Observe(status);
+    if (outcome == Stats::ObjectiveOutcome::None) return;
+
+    const bool captured = (outcome == Stats::ObjectiveOutcome::Captured);
+    const char* event_type = captured ? "OBJECTIVE_CAPTURED" : "OBJECTIVE_DEFENDED";
+    const int side  = it->second.Holder();   // coalition: 1 attackers, 2 defenders
+    const int point = ObjectivePointOf(Obj);
+    ATgGame* Game = (ATgGame*)Globals::Get().GGameInfo;
+
+    bool credited = false;
+    ATgCollisionProxy* Proxy = ((ATgMissionObjective_Proximity*)Obj)->s_CollisionProxy;
+    for (int i = 0; Proxy && i < Proxy->m_NearByPlayers.Count; i++) {
+        ATgPawn* P = Proxy->m_NearByPlayers.Data[i];
+        if (!P || !P->PlayerReplicationInfo || !IsRealPlayer(P->Controller)) continue;
+        ATgRepInfo_Player* PRI = (ATgRepInfo_Player*)P->PlayerReplicationInfo;
+        if (!PRI->r_TaskForce || (int)PRI->r_TaskForce->r_eCoalition != side) continue;
+        LivePlayer lp;
+        Stats::StintStats* s = OpenStintOf(P);
+        if (!s || !ResolveLive(P, lp)) continue;
+
+        if (captured) {
+            s->objective_captures++;
+            // The deciding capture runs BeginEndMission (and FlushAll) before
+            // this hook, so its credit needs a resend.
+            if (Game && Game->bGameEnded) UpsertUserStints(lp.user_id);
+        }
+        nlohmann::json ev;
+        ev["actor_user_id"]      = lp.user_id;
+        ev["actor_character_id"] = lp.character_id;
+        ev["actor_task_force"]   = lp.task_force;
+        ev["detail"]             = (int64_t)Obj->nObjectiveId;
+        ev["objective_point"]    = point;
+        EmitEvent(ev, event_type);
+        credited = true;
+    }
+
+    // Nobody to name: the capture still happened. An unattended bar draining
+    // back to the holder is not a defense.
+    if (!credited && captured) {
+        nlohmann::json ev;
+        ev["actor_task_force"] = side;
+        ev["detail"]           = (int64_t)Obj->nObjectiveId;
+        ev["objective_point"]  = point;
+        EmitEvent(ev, event_type);
     }
 }
 

@@ -318,6 +318,7 @@ public:
         int     device_id = 0;
         int64_t detail = 0;
         int     flags = 0;
+        int     objective_point = 0;
     };
     // Inserts one event row (ts stamped now). Returns rowid, 0 on failure.
     static int64_t InsertMatchEvent(const MatchEventRow& row);

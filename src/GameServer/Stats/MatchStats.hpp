@@ -156,8 +156,19 @@ public:
     static void SuppressNextDeath(int pawn_id);
     static bool ConsumeDeathSuppression(int pawn_id);
 
+    // UpdateMatineeNodeStatus hook: every r_eStatus transition of an
+    // objective. Emits OBJECTIVE_CAPTURED when it changes hands and
+    // OBJECTIVE_DEFENDED when its holder wins it back, one row per player of
+    // that side on the point (a capture with nobody there: one actorless row).
+    // detail = nObjectiveId (shared by several points on some maps),
+    // objective_point = which point.
+    static void OnObjectiveStatus(ATgMissionObjective* Obj, int status);
+
+    // PointRotation unlocks a point for a new round: it is neutral again.
+    static void OnObjectiveNeutralized(ATgMissionObjective* Obj);
+
     // GameEngine__Tick: pending-death flush, objective capture/contest
-    // accumulation, capture-moment detection. Self-throttled to 4 Hz.
+    // seconds. Self-throttled to 4 Hz.
     static void Tick();
 
     // BeginEndMission: bank + upsert every user's stints.

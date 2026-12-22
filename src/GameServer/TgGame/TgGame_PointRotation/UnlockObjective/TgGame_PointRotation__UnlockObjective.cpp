@@ -1,4 +1,5 @@
 #include "src/GameServer/TgGame/TgGame_PointRotation/UnlockObjective/TgGame_PointRotation__UnlockObjective.hpp"
+#include "src/GameServer/Stats/MatchStats.hpp"
 #include "src/GameServer/TgGame/TgMissionObjective/SetObjectivePending/TgMissionObjective__SetObjectivePending.hpp"
 #include "src/Utils/Logger/Logger.hpp"
 
@@ -27,6 +28,8 @@ void __fastcall TgGame_PointRotation__UnlockObjective::Call(ATgGame_PointRotatio
 	// in the same window as r_bIsLocked=false, avoiding a visible flash of
 	// smoke on an already-active objective.
 	TgMissionObjective__SetObjectivePending::Call(Obj, nullptr, 0);
+
+	MatchStats::OnObjectiveNeutralized(Obj);
 
 	Obj->eventUnlockObjective(1);
 

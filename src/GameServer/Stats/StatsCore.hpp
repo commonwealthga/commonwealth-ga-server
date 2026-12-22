@@ -75,4 +75,26 @@ private:
     bool     has_open_ = false;
 };
 
+enum class ObjectiveOutcome { None, Captured, Defended };
+
+// Who holds one objective, fed every r_eStatus transition. A side reaching its
+// CAPTURED status (8 = attackers, 7 = defenders) took the objective only if the
+// other side (or nobody) held it; otherwise it won back a point it never lost.
+class ObjectiveTracker {
+public:
+    static constexpr int kNeutral   = 0;
+    static constexpr int kAttackers = 1;
+    static constexpr int kDefenders = 2;
+
+    explicit ObjectiveTracker(int initial_holder = kNeutral) { Reset(initial_holder); }
+
+    void Reset(int holder);
+    ObjectiveOutcome Observe(int status);
+    int Holder() const { return holder_; }
+
+private:
+    int holder_      = kNeutral;
+    int last_status_ = 0;
+};
+
 }  // namespace Stats

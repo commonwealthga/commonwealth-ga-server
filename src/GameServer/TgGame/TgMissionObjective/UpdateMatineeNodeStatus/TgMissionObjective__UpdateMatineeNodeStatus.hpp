@@ -26,4 +26,8 @@ public:
 	static inline void __fastcall CallOriginal(ATgMissionObjective* Obj, void* edx, unsigned char eStatus) {
 		m_original(Obj, edx, eStatus);
 	}
+
+	// Once per frame, before the world ticks: escort matinees run only while
+	// their objective's capture bar is moving.
+	static void SyncEscortMatinees();
 };

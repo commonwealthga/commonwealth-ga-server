@@ -14,6 +14,7 @@
 #include "src/GameServer/Inventory/ConsumableReaper/ConsumableReaper.hpp"
 #include "src/GameServer/Utils/PerfProbe/PerfProbe.hpp"
 #include "src/GameServer/Maps/MapAdditions/MapAdditions.hpp"
+#include "src/GameServer/TgGame/TgMissionObjective/UpdateMatineeNodeStatus/TgMissionObjective__UpdateMatineeNodeStatus.hpp"
 
 void __fastcall GameEngine__Tick::Call(void* Engine, void* edx, float DeltaSeconds) {
 	// Frame-time probe. No-op unless the "perf" channel is enabled.
@@ -58,6 +59,8 @@ void __fastcall GameEngine__Tick::Call(void* Engine, void* edx, float DeltaSecon
 	ConsumableReaper::Tick(DeltaSeconds);
 	// Hand-authored boss alarms; returns immediately unless the map registered one.
 	MapAdditions::Tick();
+	// Payload follows its capture bar; no-op without an escort objective in play.
+	TgMissionObjective__UpdateMatineeNodeStatus::SyncEscortMatinees();
 	{ PerfProbe::Scope _p(PerfProbe::SLOT_ENGINE_TICK); CallOriginal(Engine, edx, DeltaSeconds); }
 	PerfProbe::EndFrame();
 }

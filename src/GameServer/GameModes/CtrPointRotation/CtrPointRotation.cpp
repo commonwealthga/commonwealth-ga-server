@@ -24,8 +24,8 @@ constexpr const char* CH = "ctrrot";
 // asm objective id 345 = "01_ROTATION_Large" (KOTH proximity capture point).
 constexpr int   kObjectiveDefId = 345;
 constexpr float kTimeToCapture  = 90.0f;
-constexpr float kCylRadius      = 256.0f;
-constexpr float kCylHalfHeight  = 128.0f;
+constexpr float kCylRadius      = 288.0f;   // 18 ft in the objective's data
+constexpr float kCylHalfHeight  = 128.0f;   // 8 ft
 
 // GRI->r_Objectives is ATgMissionObjective*[0x4B].
 constexpr int kMaxObjectives = 0x4B;
