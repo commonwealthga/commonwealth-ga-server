@@ -126,7 +126,7 @@ int64_t Create(const std::string& token, const std::string& title, int queue_id,
 
 std::vector<Signup> Signups(int64_t event_id) {
     std::vector<Signup> out;
-    Stmt s("SELECT user_id, classes_mask, point_tank, paingunner, team_slot, pick_seq, signed_up_at "
+    Stmt s("SELECT user_id, classes_mask, point_tank, paingunner, team_slot, pick_seq, signed_up_at, assigned_class "
            "FROM ga_event_signups WHERE event_id = ? ORDER BY signed_up_at, user_id");
     s.I(event_id);
     while (s.Row()) {
@@ -138,6 +138,7 @@ std::vector<Signup> Signups(int64_t event_id) {
         p.slot = s.IsNull(4) ? 0 : (int)s.CI(4);
         p.pick_seq = (int)s.CI(5);
         p.signed_up_at = s.CI(6);
+        p.assigned_class = (int)s.CI(7);
         out.push_back(p);
     }
     return out;
@@ -258,9 +259,18 @@ void UpsertSignup(int64_t event_id, int64_t user_id, int classes_mask, bool poin
 }
 
 void SetSlot(int64_t event_id, int64_t user_id, int slot, int pick_seq) {
-    Stmt s("UPDATE ga_event_signups SET team_slot = NULLIF(?, 0), pick_seq = ? "
+    // SET expressions see the old row, so team_slot here is the team being left.
+    Stmt s("UPDATE ga_event_signups SET "
+           "assigned_class = CASE WHEN team_slot IN (1, 2) AND team_slot IS NOT NULLIF(?, 0) "
+           "THEN 0 ELSE assigned_class END, "
+           "team_slot = NULLIF(?, 0), pick_seq = ? "
            "WHERE event_id = ? AND user_id = ?");
-    s.I(slot).I(pick_seq).I(event_id).I(user_id).Exec();
+    s.I(slot).I(slot).I(pick_seq).I(event_id).I(user_id).Exec();
+}
+
+void SetAssignedClass(int64_t event_id, int64_t user_id, int assigned_class) {
+    Stmt s("UPDATE ga_event_signups SET assigned_class = ? WHERE event_id = ? AND user_id = ?");
+    s.I(assigned_class).I(event_id).I(user_id).Exec();
 }
 
 void DeleteSignup(int64_t event_id, int64_t user_id) {

@@ -335,6 +335,27 @@ EventService::Result EventService::Move(const std::string& token, int64_t actor,
     return Result{};
 }
 
+EventService::Result EventService::Assign(const std::string& token, int64_t actor, int64_t target,
+                                          int assigned_class) {
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
+    const auto ev = evs::FindByToken(token);
+    if (!ev) return Missing();
+    if (ev->state == "ended") return Ended();
+    if (assigned_class != 0 && assigned_class != 1 && assigned_class != 2 && assigned_class != 4 &&
+        assigned_class != 8)
+        return Result::Fail(400, "bad_class", "Unknown class.");
+
+    const auto sup = evs::SignupOf(ev->id, target);
+    if (!sup) return Result::Fail(404, "not_signed_up", "That player isn't signed up.");
+    if (!evd::CanAssign(IsOrganizer(*ev, actor), CaptainSlotOf(*ev, actor), sup->slot))
+        return Result::Fail(403, "forbidden", "Captains can set classes for their own team only.");
+
+    if (sup->assigned_class == assigned_class) return Result{};
+    evs::SetAssignedClass(ev->id, target, assigned_class);
+    evs::Touch(ev->id);
+    return Result{};
+}
+
 EventService::Result EventService::Reset(const std::string& token, int64_t actor,
                                          const std::string& what) {
     std::lock_guard<std::recursive_mutex> lock(mutex_);

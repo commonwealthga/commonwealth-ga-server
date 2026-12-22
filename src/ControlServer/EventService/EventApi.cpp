@@ -54,6 +54,7 @@ json Snapshot(const evs::Event& ev) {
             {"paingunner", s.paingunner},
             {"slot", s.slot},
             {"pick_seq", s.pick_seq},
+            {"assigned_class", s.assigned_class},
             {"online", sess.has_value()},
             {"profile_id", sess ? sess->selected_profile_id : 0},
         });
@@ -154,6 +155,10 @@ std::optional<Reply> Handle(const std::string& path, const nlohmann::json& body)
             return Mutated(EventService::Move(token, user,
                                body.value("target_user_id", static_cast<int64_t>(0)),
                                body.value("bucket", -1)), token);
+        if (path == "/event/assign")
+            return Mutated(EventService::Assign(token, user,
+                               body.value("target_user_id", static_cast<int64_t>(0)),
+                               body.value("assigned_class", -1)), token);
         if (path == "/event/reset")
             return Mutated(EventService::Reset(token, user, body.value("what", std::string())), token);
         if (path == "/event/organizers")

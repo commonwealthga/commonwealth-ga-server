@@ -63,6 +63,11 @@ MoveError CheckMove(bool organizer, int captain_slot, bool picking,
     return MoveError::None;
 }
 
+bool CanAssign(bool organizer, int captain_slot, int target_slot) {
+    if (organizer) return true;
+    return (captain_slot == 1 || captain_slot == 2) && target_slot == captain_slot;
+}
+
 const char* MoveErrorText(MoveError e) {
     switch (e) {
         case MoveError::None:        return "";

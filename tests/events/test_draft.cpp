@@ -93,3 +93,12 @@ TEST(draft_team_full_rejected) {
     auto v = Fixture(2);
     CHECK(CheckMove(true, 0, true, v, 1, 1, 10, 1) == MoveError::TeamFull);  // cap 1: captain only
 }
+
+TEST(draft_assign_organizer_anyone_captain_own_team) {
+    CHECK(CanAssign(true, 0, kPool));
+    CHECK(CanAssign(true, 0, 2));
+    CHECK(CanAssign(false, 1, 1));
+    CHECK(!CanAssign(false, 1, 2));
+    CHECK(!CanAssign(false, 1, kPool));
+    CHECK(!CanAssign(false, 0, kPool));
+}

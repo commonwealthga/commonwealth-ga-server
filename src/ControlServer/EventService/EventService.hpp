@@ -55,6 +55,8 @@ public:
     // Make `captain` the captain of team `slot` (1|2); 0 clears that slot.
     static Result SetCaptain(const std::string& token, int64_t actor, int slot, int64_t captain);
     static Result Move(const std::string& token, int64_t actor, int64_t target, int bucket);
+    // `assigned_class` is one class bit; 0 clears it.
+    static Result Assign(const std::string& token, int64_t actor, int64_t target, int assigned_class);
     static Result Reset(const std::string& token, int64_t actor, const std::string& what);
     static Result Settings(const std::string& token, int64_t actor, const SettingsPatch& patch);
     static Result Organizer(const std::string& token, int64_t actor, int64_t user, bool add);

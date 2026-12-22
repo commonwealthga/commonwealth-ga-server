@@ -39,6 +39,7 @@ struct Signup {
     bool    paingunner = false;
     int     slot = 0;                // 0 pool, 1 / 2 team, 3 bench
     int     pick_seq = 0;
+    int     assigned_class = 0;      // one class bit, 0 = none
     int64_t signed_up_at = 0;
 };
 
@@ -95,7 +96,8 @@ void EndEvent(int64_t event_id, const std::string& reason);
 
 void UpsertSignup(int64_t event_id, int64_t user_id, int classes_mask, bool point_tank,
                   bool paingunner);                   // keeps slot/pick_seq on update
-void SetSlot(int64_t event_id, int64_t user_id, int slot, int pick_seq);
+void SetSlot(int64_t event_id, int64_t user_id, int slot, int pick_seq);   // leaving a team drops the assigned class
+void SetAssignedClass(int64_t event_id, int64_t user_id, int assigned_class);
 void DeleteSignup(int64_t event_id, int64_t user_id);
 void SetCaptain(int64_t event_id, int slot, int64_t user_id);
 void ClearCaptains(int64_t event_id);

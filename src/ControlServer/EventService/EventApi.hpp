@@ -14,6 +14,7 @@
 //   /event/withdraw  {token,user_id,target_user_id?}
 //   /event/captain   {token,user_id,slot,captain}   (captain 0 clears the slot)
 //   /event/move      {token,user_id,target_user_id,bucket}   bucket 0 pool,1,2,3 bench
+//   /event/assign    {token,user_id,target_user_id,assigned_class}   class bit, 0 clears
 //   /event/reset     {token,user_id,what:"picks"|"captains"}
 //   /event/settings  {token,user_id,title?,queue_id?,map_mode?,maps?,pin_map?,first_pick?}
 //   /event/organizers {token,user_id,target_user_id,add}

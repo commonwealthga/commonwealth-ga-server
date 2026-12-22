@@ -51,4 +51,8 @@ MoveError CheckMove(bool organizer, int captain_slot, bool picking,
 
 const char* MoveErrorText(MoveError e);
 
+// May the actor set the class of a player in `target_slot`? An organizer may for
+// anyone, a captain only for their own team.
+bool CanAssign(bool organizer, int captain_slot, int target_slot);
+
 }  // namespace evd
