@@ -45,6 +45,7 @@ void __fastcall TgGame__InitGameRepInfo::Call(ATgGame* Game, void* edx) {
 	// LogToFile("C:\\mylog.txt", "MINE TgGame::InitGameRepInfo START");
 
 	Globals::Get().GGameInfo = (void*)Game;
+	GTeamsData.InvalidateRosters();
 
 	ATgRepInfo_Game* gamerep = reinterpret_cast<ATgRepInfo_Game*>(Game->GameReplicationInfo);
 

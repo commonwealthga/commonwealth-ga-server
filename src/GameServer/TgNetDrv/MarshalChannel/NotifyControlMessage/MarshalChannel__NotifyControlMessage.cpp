@@ -203,6 +203,7 @@ void MarshalChannel__NotifyControlMessage::Call(UMarshalChannel* MarshalChannel,
 			GClientConnectionsData[(int32_t)Connection].PlayerInfo.task_force = info->task_force;
 			GClientConnectionsData[(int32_t)Connection].PlayerInfo.is_spectator = info->is_spectator;
 			GClientConnectionsData[(int32_t)Connection].PlayerInfo.control_register_token = info->control_register_token;
+			GClientConnectionsData[(int32_t)Connection].PlayerInfo.register_generation = info->register_generation;
 			GClientConnectionsData[(int32_t)Connection].pPlayerInfo = PlayerRegistry::GetByGuidPtr(session_guid);
 			Logger::Log(GetLogChannel(), "JOIN: identified player '%s' (guid=%s, profile=%u, connection=%d)\n",
 				info->player_name.c_str(), session_guid.c_str(), info->selected_profile_id, (int32_t)Connection);
@@ -255,6 +256,13 @@ void MarshalChannel__NotifyControlMessage::Call(UMarshalChannel* MarshalChannel,
 		// FString's destructor calls delete[] but UE3 allocates with its own
 		// heap (appMalloc).  Mixing allocators corrupts the C++ heap.
 
+		SpawnGear gear;
+		if (!info->is_spectator && !gear.Read((int32_t)Connection)) {
+			SendControlMessage(Connection, L"FAILURE Unable to load equipment. Please reconnect.");
+			MarkConnectionClosed(Connection);
+			LogCallEnd();
+			return;
+		}
 		FString error;
 		FString error2;
 
@@ -266,7 +274,11 @@ void MarshalChannel__NotifyControlMessage::Call(UMarshalChannel* MarshalChannel,
 		FURL requesturl;
 		FURL__Constructor::CallOriginal(&requesturl, nullptr, nullptr, params2.data(), 0);
 
-		ATgPlayerController* newcontrollerptr = World__SpawnPlayActor::CallOriginal((UWorld*)Globals::Get().GWorld, nullptr, connplayer, 2, &requesturl, &error, 0);
+		ATgPlayerController* newcontrollerptr;
+		{
+			SpawnGear::Scope prepared(info->is_spectator ? nullptr : &gear);
+			newcontrollerptr = World__SpawnPlayActor::CallOriginal((UWorld*)Globals::Get().GWorld, nullptr, connplayer, 2, &requesturl, &error, 0);
+		}
 		connplayer->Actor = newcontrollerptr;
 
 		// Zero out FURL and error FStrings so their destructors don't delete[]

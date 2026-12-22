@@ -1,6 +1,7 @@
 #include "src/GameServer/IpDrv/NetConnection/Cleanup/NetConnection__Cleanup.hpp"
 #include "src/GameServer/IpDrv/NetConnection/CleanupActor/NetConnection__CleanupActor.hpp"
 #include "src/GameServer/Storage/ClientConnectionsData/ClientConnectionsData.hpp"
+#include "src/GameServer/Storage/TeamsData/TeamsData.hpp"
 #include "src/GameServer/Storage/PawnSessions/PawnSessions.hpp"
 #include "src/GameServer/Storage/RecentlyClosedAddrs/RecentlyClosedAddrs.hpp"
 #include "src/GameServer/Core/FMallocWindows/Free/FMallocWindows__Free.hpp"
@@ -20,6 +21,7 @@ void __fastcall NetConnection__Cleanup::Call(UNetConnection* Connection) {
 	LogCallBegin();
 
 	int32_t ConnectionId = (int32_t)Connection;
+	GTeamsData.InvalidateRosters();
 
 	// Capture session_guid, pawn, and source addr before erasing connection data
 	std::string session_guid;

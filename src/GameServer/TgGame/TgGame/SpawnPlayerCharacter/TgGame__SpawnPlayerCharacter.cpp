@@ -23,6 +23,10 @@
 #include "src/GameServer/Globals.hpp"
 #include "src/Database/Database.hpp"
 #include "src/Utils/Logger/Logger.hpp"
+#include <charconv>
+#include <climits>
+#include <memory>
+#include <optional>
 
 bool TgGame__SpawnPlayerCharacter::bEnemyGearSpawned = true;  // now handled in SpawnBotById
 
@@ -187,6 +191,11 @@ static bool RebuildTaskForceRoster(
 		}
 	}
 
+	const int side = TaskForce == GTeamsData.Attackers ? 0 : TaskForce == GTeamsData.Defenders ? 1 : -1;
+	if (side >= 0 && !AppendEntry && oldCount > 0 && keepCount == oldCount &&
+		TaskForce->m_TeamPlayers.Max == oldCount && GTeamsData.rosterBuffers[side] == oldData) {
+		return true;
+	}
 	const int newCount = keepCount + (AppendEntry ? 1 : 0);
 	FTGTEAM_ENTRY* newData = nullptr;
 	if (newCount > 0) {
@@ -225,6 +234,7 @@ static bool RebuildTaskForceRoster(
 	TaskForce->m_TeamPlayers.Data = newData;
 	TaskForce->m_TeamPlayers.Count = write;
 	TaskForce->m_TeamPlayers.Max = write;
+	if (side >= 0) GTeamsData.rosterBuffers[side] = newData;
 	if (RemovedOut) {
 		*RemovedOut = removed;
 	}
@@ -245,11 +255,105 @@ static std::unordered_set<ATgRepInfo_Player*> BuildLivePriSet(ATgRepInfo_Player*
 	return live;
 }
 
+namespace {
+thread_local SpawnGear* preparedGear = nullptr;
+using Statement = std::unique_ptr<sqlite3_stmt, decltype(&sqlite3_finalize)>;
+
+std::optional<int> InventoryCount(int64_t character) {
+	sqlite3* db = Database::GetConnection();
+	sqlite3_stmt* raw = nullptr;
+	if (!db || sqlite3_prepare_v2(db,
+		"SELECT (SELECT COUNT(*) FROM ga_players_inventory i "
+		"WHERE i.user_id = c.user_id AND (i.profile_id = 0 OR i.profile_id = c.profile_id)) "
+		"+ (SELECT COUNT(*) FROM ga_user_components u WHERE u.user_id = c.user_id AND u.quantity > 0) "
+		"FROM ga_characters c WHERE c.id = ?1", -1, &raw, nullptr) != SQLITE_OK) return std::nullopt;
+	Statement stmt(raw, sqlite3_finalize);
+	if (!raw || sqlite3_bind_int64(raw, 1, character) != SQLITE_OK ||
+		sqlite3_step(raw) != SQLITE_ROW || sqlite3_column_type(raw, 0) != SQLITE_INTEGER) return std::nullopt;
+	const auto count = sqlite3_column_int64(raw, 0);
+	if (count < 0 || count > INT_MAX || sqlite3_step(raw) != SQLITE_DONE ||
+		sqlite3_finalize(stmt.release()) != SQLITE_OK) return std::nullopt;
+	return static_cast<int>(count);
+}
+}
+
+SpawnGear::Scope::Scope(SpawnGear* gear) : previous(preparedGear) { preparedGear = gear; }
+SpawnGear::Scope::~Scope() { preparedGear = previous; }
+
+bool SpawnGear::Read(int32_t key) {
+	const auto it = GClientConnectionsData.find(key);
+	if (it == GClientConnectionsData.end() || it->second.bClosed || it->second.PlayerInfo.is_spectator) return false;
+	const auto& cd = it->second;
+	connection = key;
+	character = cd.PlayerInfo.selected_character_id;
+	generation = cd.PlayerInfo.register_generation;
+	if (character <= 0 || character > INT_MAX) return false;
+	const auto* info = PlayerRegistry::GetByGuidPtr(cd.SessionGuid);
+	if (!info || info->register_generation != generation || info->selected_character_id != character) return false;
+	preset = info->current_item_profile_id;
+	if (preset < 1 || preset > 5) preset = 1;
+	sqlite3* db = Database::GetConnection();
+	sqlite3_stmt* raw = nullptr;
+	if (!db || sqlite3_prepare_v2(db,
+		"SELECT i.device_id, d.equipped_slot, i.quality, i.id, i.mod_effect_group_ids "
+		"FROM ga_character_devices d JOIN ga_players_inventory i ON i.id = d.inventory_id "
+		"WHERE d.character_id = ? AND d.item_profile_id = ? AND i.device_id > 0 "
+		"ORDER BY d.equipped_slot", -1, &raw, nullptr) != SQLITE_OK) return false;
+	Statement stmt(raw, sqlite3_finalize);
+	if (!raw || sqlite3_bind_int64(raw, 1, character) != SQLITE_OK || sqlite3_bind_int(raw, 2, preset) != SQLITE_OK) return false;
+	rows.clear();
+	rows.reserve(24);
+	int rc;
+	while ((rc = sqlite3_step(raw)) == SQLITE_ROW) {
+		for (int i = 0; i < 4; ++i) {
+			if (sqlite3_column_type(raw, i) != SQLITE_INTEGER || sqlite3_column_int64(raw, i) > INT_MAX ||
+				sqlite3_column_int64(raw, i) < INT_MIN) return false;
+		}
+		Row row{sqlite3_column_int(raw, 0), sqlite3_column_int(raw, 1), sqlite3_column_int(raw, 2), sqlite3_column_int(raw, 3), {}};
+		if (row.device <= 0 || row.slot < 1 || row.slot > 24 || row.inventory <= 0 ||
+			(!rows.empty() && rows.back().slot == row.slot)) return false;
+		const char* p = reinterpret_cast<const char*>(sqlite3_column_text(raw, 4));
+		if (!p) return false;
+		const char* end = p + sqlite3_column_bytes(raw, 4);
+		while (p < end) {
+			while (p < end && (*p == ',' || *p == ' ')) ++p;
+			if (p == end) break;
+			int id = 0;
+			const auto result = std::from_chars(p, end, id);
+			if (result.ec != std::errc{} || id < 0) return false;
+			p = result.ptr;
+			if (p < end && *p != ',' && *p != ' ') return false;
+			row.mods.push_back(id);
+		}
+		rows.push_back(std::move(row));
+	}
+	return rc == SQLITE_DONE && sqlite3_finalize(stmt.release()) == SQLITE_OK;
+}
+
 ATgPawn_Character* __fastcall TgGame__SpawnPlayerCharacter::Call(ATgGame* Game, void* edx, ATgPlayerController* PlayerController, FVector SpawnLocation) {
 
 	LogCallBegin();
 
+	if (!Game || !PlayerController || !PlayerController->Player || !PlayerController->PlayerReplicationInfo) {
+		LogCallEnd();
+		return nullptr;
+	}
 	int32_t ConnectionIndex = (int32_t)((UNetConnection*)PlayerController->Player);
+	const auto cd = GClientConnectionsData.find(ConnectionIndex);
+	SpawnGear localGear;
+	SpawnGear* gear = &localGear;
+	if (preparedGear && preparedGear->connection == ConnectionIndex) {
+		gear = preparedGear;
+		preparedGear = nullptr;
+	} else if (!localGear.Read(ConnectionIndex)) {
+		LogCallEnd();
+		return nullptr;
+	}
+	if (cd == GClientConnectionsData.end() || cd->second.bClosed || cd->second.PlayerInfo.is_spectator ||
+		gear->generation != cd->second.PlayerInfo.register_generation || gear->character != cd->second.PlayerInfo.selected_character_id) {
+		LogCallEnd();
+		return nullptr;
+	}
 
 	Logger::Log(GetLogChannel(), "SpawnPlayerCharacter: connection=%d\n", ConnectionIndex);
 	Logger::Log("spawn-asm",
@@ -290,6 +394,11 @@ ATgPawn_Character* __fastcall TgGame__SpawnPlayerCharacter::Call(ATgGame* Game, 
 
 	ATgPawn_Character* newpawn = (ATgPawn_Character*)Game->Spawn(ClassPreloader::GetTgPawnCharacterClass(), PlayerController, FName(), SpawnLocation, SpawnRotation, nullptr, 1);
 	// nPendingBotId cleared inside InitializeDefaultProps::Call
+	if (!newpawn) {
+		TgPawn__InitializeDefaultProps::nPendingBotId = 0;
+		LogCallEnd();
+		return nullptr;
+	}
 
 	// r_nPawnId is assigned by UC TgPawn.PostBeginPlay via TgGame.GetNextPawnId()
 	// during Spawn() — per-TgGame-instance monotonic counter. Don't override.
@@ -312,6 +421,7 @@ ATgPawn_Character* __fastcall TgGame__SpawnPlayerCharacter::Call(ATgGame* Game, 
 
 	PlayerController->Pawn = newpawn;
 	newpawn->Controller = PlayerController;
+	GClientConnectionsData[ConnectionIndex].Pawn = newpawn;
 	// Possess is deferred to the end of this function (after inventory /
 	// cosmetics / PRI / RCST run) — see the explicit eventPossess call before
 	// the EXIT snapshot block. Relying on engine RestartPlayer to call Possess
@@ -717,23 +827,8 @@ ATgPawn_Character* __fastcall TgGame__SpawnPlayerCharacter::Call(ATgGame* Game, 
 	// — that one is not player-equippable so it lives outside the
 	// inventory pool and gets re-applied unconditionally on every spawn.
 	{
-		int64_t charId = (int64_t)newpawn->s_nCharacterId;
-		sqlite3* db = Database::GetConnection();
-
-		// Active loadout slot from PlayerInfo (populated by PLAYER_REGISTER
-		// IPC). Drives both the ga_character_devices query below and the
-		// pawn's r_nItemProfileId so RCST's PHASE 2 ApplyDefaultArmor reads
-		// the right armor rows.
-		int item_profile_id = 1;
-		{
-			const std::string& guid = GClientConnectionsData[ConnectionIndex].SessionGuid;
-			if (!guid.empty()) {
-				PlayerInfo* info = PlayerRegistry::GetByGuidPtr(guid);
-				if (info && info->current_item_profile_id >= 1 && info->current_item_profile_id <= 5) {
-					item_profile_id = info->current_item_profile_id;
-				}
-			}
-		}
+		const int64_t charId = gear->character;
+		const int item_profile_id = gear->preset;
 		((ATgPawn_Character*)newpawn)->r_nItemProfileId = item_profile_id;
 		// Owned-profile count — CDO default is 1 (retail gated 2..5 behind a
 		// vendor purchase). Private-server policy: every character has all 5
@@ -785,38 +880,7 @@ ATgPawn_Character* __fastcall TgGame__SpawnPlayerCharacter::Call(ATgGame* Game, 
 		// v76: filter to device rows only (i.device_id > 0). Cosmetic rows
 		// (item_id > 0, device_id = 0) were already replayed by the
 		// LoadFromDB call above; they don't go through Inventory::Equip.
-		sqlite3_stmt* stmt = nullptr;
-		int rc = sqlite3_prepare_v2(db,
-			"SELECT i.device_id, d.equipped_slot, i.quality, i.id, i.mod_effect_group_ids "
-			"FROM ga_character_devices d "
-			"JOIN ga_players_inventory i ON i.id = d.inventory_id "
-			"WHERE d.character_id = ? AND d.item_profile_id = ? AND i.device_id > 0 "
-			"ORDER BY d.equipped_slot",
-			-1, &stmt, nullptr);
-		if (rc == SQLITE_OK && stmt) {
-			sqlite3_bind_int64(stmt, 1, charId);
-			sqlite3_bind_int  (stmt, 2, item_profile_id);
-			while (sqlite3_step(stmt) == SQLITE_ROW) {
-				int deviceId    = sqlite3_column_int(stmt, 0);
-				int slot        = sqlite3_column_int(stmt, 1);
-				int quality     = sqlite3_column_int(stmt, 2);
-				int inventoryId = sqlite3_column_int(stmt, 3);
-
-				// Parse mod_effect_group_ids CSV ("24208,24211,24212,...") into ints.
-				std::vector<int> mods;
-				const char* csv = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 4));
-				if (csv && *csv) {
-					const char* p = csv;
-					while (*p) {
-						while (*p == ',' || *p == ' ') ++p;
-						if (!*p) break;
-						char* end = nullptr;
-						long v = std::strtol(p, &end, 10);
-						if (end == p) break;
-						mods.push_back((int)v);
-						p = end;
-					}
-				}
+		for (const auto& [deviceId, slot, quality, inventoryId, mods] : gear->rows) {
 
 				Logger::Log("debug",
 					"SpawnPlayerCharacter: equip row char=%lld profile=%d slot=%d device=%d inv=%d quality=%d mods=%zu\n",
@@ -856,12 +920,6 @@ ATgPawn_Character* __fastcall TgGame__SpawnPlayerCharacter::Call(ATgGame* Game, 
 						"SpawnPlayerCharacter: equipped slot=%d device=%d inv=%d\n",
 						slot, deviceId, inventoryId);
 				}
-			}
-			sqlite3_finalize(stmt);
-		} else {
-			Logger::Log(GetLogChannel(),
-				"SpawnPlayerCharacter: failed to query ga_character_devices for charId=%lld: %s\n",
-				charId, sqlite3_errmsg(db));
 		}
 
 		// Class-device slot-14 fallback REMOVED. ga_character_devices is now
@@ -886,54 +944,12 @@ ATgPawn_Character* __fastcall TgGame__SpawnPlayerCharacter::Call(ATgGame* Game, 
 		// account-scoped bag pool. The client adds every record to its
 		// m_InventoryMap, so its count = equipped + bag. We need r_ItemCount
 		// to match the same total. Query the DB for the full pool size.
-		{
-			sqlite3_stmt* who = nullptr;
-			int rc = sqlite3_prepare_v2(db,
-				"SELECT user_id, profile_id FROM ga_characters WHERE id = ?",
-				-1, &who, nullptr);
-			if (rc == SQLITE_OK && who) {
-				sqlite3_bind_int64(who, 1, charId);
-				if (sqlite3_step(who) == SQLITE_ROW) {
-					int64_t  user_id    = sqlite3_column_int64(who, 0);
-					int      profile_id = sqlite3_column_int  (who, 1);
-
-					sqlite3_stmt* cnt = nullptr;
-					rc = sqlite3_prepare_v2(db,
-						// Component rows (ga_user_components) ship in the same
-						// SEND_INVENTORY as devices, so they occupy client map
-						// entries and MUST be counted here too — otherwise
-						// IsValid() fails and the equip screen blanks.
-						"SELECT (SELECT COUNT(*) FROM ga_players_inventory "
-						"        WHERE user_id = ?1 AND (profile_id = 0 OR profile_id = ?2)) "
-						"     + (SELECT COUNT(*) FROM ga_user_components "
-						"        WHERE user_id = ?1 AND quantity > 0)",
-						-1, &cnt, nullptr);
-					if (rc == SQLITE_OK && cnt) {
-						sqlite3_bind_int64(cnt, 1, user_id);
-						sqlite3_bind_int  (cnt, 2, profile_id);
-						if (sqlite3_step(cnt) == SQLITE_ROW) {
-							const int total = sqlite3_column_int(cnt, 0);
-							((ATgInventoryManager*)newpawn->InvManager)->r_ItemCount = total;
-							// Harmless on a fresh channel (the initial bunch
-							// carries it either way), set for consistency with
-							// the post-initial writers — see SetItemCount.cpp.
-							((ATgInventoryManager*)newpawn->InvManager)->bNetDirty       = 1;
-							((ATgInventoryManager*)newpawn->InvManager)->bForceNetUpdate = 1;
-							Logger::Log(GetLogChannel(),
-								"SpawnPlayerCharacter: InvManager->r_ItemCount=%d (pool total, IsValid gate)\n",
-								total);
-							// Ledger line — 'loot' is the single channel carrying every
-							// r_ItemCount stamp and every inventory record shipped, so a
-							// desync can be read off one file.
-							Logger::Log("loot",
-								"[Loot] stamp spawn: char=%lld r_ItemCount=%d\n",
-								(long long)charId, total);
-						}
-						sqlite3_finalize(cnt);
-					}
-				}
-				sqlite3_finalize(who);
-			}
+		if (const auto count = InventoryCount(charId); count && newpawn->InvManager) {
+			auto* manager = static_cast<ATgInventoryManager*>(newpawn->InvManager);
+			manager->r_ItemCount = *count;
+			manager->bNetDirty = 1;
+			manager->bForceNetUpdate = 1;
+			Logger::Log("loot", "[Loot] stamp spawn: r_ItemCount=%d\n", *count);
 		}
 	}
 
@@ -1027,4 +1043,3 @@ ATgPawn_Character* __fastcall TgGame__SpawnPlayerCharacter::Call(ATgGame* Game, 
 
 	return newpawn;
 }
-
