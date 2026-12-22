@@ -4,7 +4,7 @@
 #include "src/GameServer/Utils/StealthVisibility/StealthVisibility.hpp"
 #include "src/GameServer/Storage/ClientConnectionsData/ClientConnectionsData.hpp"
 
-#include <unordered_map>
+#include <cstring>
 
 // Jetpack-trail cosmetics that pollute other players' screens. We hide these
 // from every NON-owner connection; the owner keeps seeing their own trail.
@@ -25,20 +25,34 @@ static inline bool IsSuppressedTrail(int trailId) {
 static constexpr unsigned kOff_Channel_Connection = 0x3C;  // UChannel::Connection (UNetConnection*)
 static constexpr unsigned kOff_Channel_Actor      = 0x74;  // UActorChannel::Actor (AActor*)
 
+// UActorChannel::ReplicateActor at 0x10d8c070 keeps the actor-memory image it
+// last serialized to this connection in a byte shadow: Recent.Data at +0x160,
+// Recent.Num at +0x164. A property is copied from actor+offset into the shadow
+// only after it was written, so shadow bytes are positions the client already
+// has. Num == 0 makes the native pass use the CDO fallback instead. The first
+// dword of OpenPacketId (+0x4C) is -1 until the open bunch has been sent.
+static constexpr unsigned kOff_Channel_RecentData    = 0x160;
+static constexpr unsigned kOff_Channel_RecentNum     = 0x164;
+static constexpr unsigned kOff_Channel_OpenPacketId  = 0x4C;
+static constexpr int      kFreshChannelOpenPacketId  = -1;
+
+// AActor::Location as laid out in the same shadow (Engine_classes.h AActor).
+static constexpr unsigned kOff_Actor_Location = 0x54;
+
 namespace {
 
 // ── Stealth position freeze ─────────────────────────────────────────────────
 //
-// A stealthed player's pawn is STILL replicated (the engine keeps it relevant,
-// and an always-relevant actor can't be dropped by IsNetRelevantFor anyway), so
-// every enemy client has a live, moving pawn to hang the jetpack trail FX on
-// even though the body mesh is hidden. We can't cheaply remove the actor here,
-// but we can stop it from TRACKING the wearer: to a connection whose viewer must
-// not see the wearer, present the last position the pawn held while visible. The
-// trail FX may still render, but it no longer reveals the player's position.
+// A surviving/open actor channel can still receive a replication pass for an
+// enemy connection even while the wearer is stealthed and hidden from that
+// viewer (relevance may cull it, but not always). Such a hidden pass must not
+// emit movement. The channel's own shadow is the only authorized baseline: it
+// holds exactly the fields this connection was last sent, including positions
+// presented during a reveal. The shadow lives and dies with the channel, so
+// nothing is shared across viewers and nothing outlives the pawn.
 //
-// Last visible position is keyed by r_nPawnId (survives UE3 pointer reuse).
-std::unordered_map<int, FVector> g_lastVisiblePos;
+// A channel that has never sent its initial transform has no valid baseline, so
+// the pass is dropped instead of sending the hidden transform or inventing one.
 
 bool IsPlayerControlled(ATgPawn* p) {
 	AController* c = p->Controller;
@@ -66,6 +80,61 @@ ATgPawn* ViewerPawnForConnection(void* conn) {
 	if (it == GClientConnectionsData.end()) return nullptr;
 	return it->second.Pawn;
 }
+
+// Returns this channel's shadow only when it belongs to `actor`, the channel is
+// past its fresh state, and the shadow holds real bytes rather than the CDO gap.
+bool RecentActorShadow(const void* channel, const AActor* actor,
+                       const unsigned char*& data, int& num) {
+	data = nullptr;
+	num = 0;
+	if (channel == nullptr || actor == nullptr) return false;
+	if (*(AActor* const*)((const char*)channel + kOff_Channel_Actor) != actor) return false;
+	if (*(const int*)((const char*)channel + kOff_Channel_OpenPacketId) == kFreshChannelOpenPacketId) return false;
+	const unsigned char* recent =
+		*(const unsigned char* const*)((const char*)channel + kOff_Channel_RecentData);
+	const int count = *(const int*)((const char*)channel + kOff_Channel_RecentNum);
+	if (recent == nullptr || count <= 0) return false;
+	data = recent;
+	num = count;
+	return true;
+}
+
+bool ShadowCovers(int numBytes, unsigned offset, unsigned size) {
+	if (numBytes <= 0) return false;
+	return offset <= (unsigned)numBytes && size <= (unsigned)numBytes - offset;
+}
+
+// Temporarily stops a hidden pawn's movement replication and mirrors the one
+// position the channel itself last serialized, so the native pass writes no
+// location delta for this viewer while non-movement replication keeps running.
+// bReplicateMovement is restored and the real location put back afterwards.
+struct HiddenMovement {
+	ATgPawn* pawn = nullptr;
+	bool savedReplicateMovement = false;
+	FVector savedLocation{};
+
+	bool Begin(ATgPawn* p, const void* channel) {
+		const unsigned char* recent = nullptr;
+		int recentNum = 0;
+		if (!RecentActorShadow(channel, p, recent, recentNum)) return false;
+		if (!ShadowCovers(recentNum, kOff_Actor_Location, sizeof(FVector))) return false;
+
+		savedReplicateMovement = p->bReplicateMovement != 0;
+		p->bReplicateMovement = 0;
+
+		savedLocation = p->Location;
+		std::memcpy(&p->Location, recent + kOff_Actor_Location, sizeof(FVector));
+		pawn = p;
+		return true;
+	}
+
+	void Restore() {
+		if (pawn == nullptr) return;
+		pawn->Location = savedLocation;
+		pawn->bReplicateMovement = savedReplicateMovement ? 1 : 0;
+		pawn = nullptr;
+	}
+};
 
 }  // namespace
 
@@ -159,31 +228,26 @@ void __fastcall ActorChannel__ReplicateActor::Call(void* Channel, void* edx) {
 	}
 
 	// ── Stealth position freeze (pawn actor only) ──────────────────────────
-	// While visible, remember where the pawn is. While stealthed, present that
-	// remembered position to a connection whose viewer must not see the wearer,
-	// so the replicated pawn (and the trail FX hung on it) no longer tracks them.
-	bool locFrozen = false;
-	FVector realLoc;
-	if (pawn != nullptr && IsPlayerControlled((ATgPawn*)pawn)) {
+	// On an established channel stop movement replication and mirror the
+	// location the channel itself last serialized, so the native pass writes no
+	// position delta for a hidden viewer. Without that baseline the pass is
+	// dropped entirely: the fresh-channel open path always sends the transform,
+	// and a hidden pass must not.
+	bool hiddenPassDropped = false;
+	HiddenMovement hiddenMovement;
+	if (pawn != nullptr && pawn->r_bIsStealthed && IsPlayerControlled((ATgPawn*)pawn)) {
 		ATgPawn* wearer = (ATgPawn*)pawn;
-		if (!wearer->r_bIsStealthed) {
-			g_lastVisiblePos[wearer->r_nPawnId] = pawn->Location;
-		} else {
-			ATgPawn* viewer = ViewerPawnForConnection(conn);
-			if (viewer != nullptr && HiddenFromViewer(wearer, viewer)) {
-				auto it = g_lastVisiblePos.find(wearer->r_nPawnId);
-				if (it != g_lastVisiblePos.end()) {
-					realLoc = pawn->Location;
-					pawn->Location = it->second;
-					locFrozen = true;
-				}
+		ATgPawn* viewer = ViewerPawnForConnection(conn);
+		if (viewer != nullptr && HiddenFromViewer(wearer, viewer)) {
+			if (!hiddenMovement.Begin(wearer, Channel)) {
+				hiddenPassDropped = true;
 			}
 		}
 	}
 
-	CallOriginal(Channel, edx);
+	if (!hiddenPassDropped) CallOriginal(Channel, edx);
 
-	if (locFrozen) pawn->Location = realLoc;
+	hiddenMovement.Restore();
 	if (trailSuppressed) assembly->JetpackTrailId = savedTrail;
 	if (suitSwapped) BrokenSuitSwap::RestoreAssembly(*assembly, savedSuit);
 }
