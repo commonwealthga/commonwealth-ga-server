@@ -1,4 +1,5 @@
 #include "src/GameServer/Engine/GameEngine/Tick/GameEngine__Tick.hpp"
+#include "src/GameServer/TgGame/TgGame/ReviveAttackersTimer/TgGame__ReviveAttackersTimer.hpp"
 #include "src/IpcClient/IpcClient.hpp"
 #include "src/GameServer/Combat/MissionAlerts/MissionAlerts.hpp"
 #include "src/GameServer/Combat/CombatMessageFlusher/CombatMessageFlusher.hpp"
@@ -62,5 +63,6 @@ void __fastcall GameEngine__Tick::Call(void* Engine, void* edx, float DeltaSecon
 	// Payload follows its capture bar; no-op without an escort objective in play.
 	TgMissionObjective__UpdateMatineeNodeStatus::SyncEscortMatinees();
 	{ PerfProbe::Scope _p(PerfProbe::SLOT_ENGINE_TICK); CallOriginal(Engine, edx, DeltaSeconds); }
+	WaveRevives::Tick();
 	PerfProbe::EndFrame();
 }

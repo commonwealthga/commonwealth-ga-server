@@ -1,4 +1,5 @@
 #include "src/GameServer/TgGame/TgGame/BeginEndMission/TgGame__BeginEndMission.hpp"
+#include "src/GameServer/TgGame/TgGame/ReviveAttackersTimer/TgGame__ReviveAttackersTimer.hpp"
 #include "src/GameServer/Utils/ObjectClassCache/ObjectClassCache.hpp"
 #include "src/GameServer/Engine/Actor/SetTimer/Actor__SetTimer.hpp"
 #include "src/GameServer/TgGame/TgMissionObjective/SetObjectiveActive/TgMissionObjective__SetObjectiveActive.hpp"
@@ -170,6 +171,7 @@ void BeginEndMissionImpl(ATgGame* Game, ACameraActor* endMissionCamera,
 	// screen and leave the instance prematurely. Our FinishEndMission timer is
 	// the only thing that should drive the next phase.
 	Game->bGameEnded = 1;
+	WaveRevives::Reset(nullptr);
 	if (GRI) {
 		GRI->bMatchIsOver       = 1;
 		GRI->bStopCountDown     = 1;
