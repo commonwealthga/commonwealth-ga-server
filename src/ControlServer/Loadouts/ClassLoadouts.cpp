@@ -46,7 +46,7 @@ static const std::vector<GearSlot> kConsumables = {
     { 6453, 13,  SVID_CONSUMABLE, Q_RARE,     {} },  // Lasting Damage
     { 6454, 13,  SVID_CONSUMABLE, Q_RARE,     {} },  // Lasting Regeneration
     { 6501, 13,  SVID_CONSUMABLE, Q_RARE,     {} },  // Lasting Energy
-    { 7434, 13,  SVID_CONSUMABLE, Q_EPIC,     {} },  // zzPet Shrike Test
+    // { 7434, 13,  SVID_CONSUMABLE, Q_EPIC,     {} },  // zzPet Shrike Test
     { 7633, 13,  SVID_CONSUMABLE, Q_UNCOMMON, {} },  // Detoxicant
     { 7664, 13,  SVID_CONSUMABLE, Q_UNCOMMON, {} },  // Afterburner Fuel
 };
@@ -238,6 +238,8 @@ static const std::vector<GearSlot> kRobotics = WithConsumables({
     // { 6143,  9,  SVID_OFFHAND3, Q_EPIC,   Mods::Letters("xxx", "ccc" , false)}, // buff station
 
     { 2886, 10,  SVID_MORALE,       Q_EPIC, Mods::Letters("mmm", "vnvnvn", false)},
+    { 5813, 10,  SVID_MORALE,       Q_EPIC, Mods::Letters("mmm", "vnvnvn", false)},  // personal vandal boost
+    { 5813, 10,  SVID_MORALE,       Q_EPIC, Mods::Letters("mmm", "ddd", false)},  // personal vandal boost
     {  864, 14,  SVID_CLASS_DEVICE,      Q_COMMON, {}},
 });
 

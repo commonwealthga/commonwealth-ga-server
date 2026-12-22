@@ -268,6 +268,7 @@ void __fastcall TgDeviceFire__SpawnPet::Call(UTgDeviceFire* pThis, void* edx, BO
 		PetRep->Team = PawnRep->Team;
 		PetRep->SetTeam(PawnRep->r_TaskForce);
 		PetPawn->NotifyTeamChanged();
+		TgGame__SpawnBotById::SetupCrewable(PetPawn, petId);
 
 		// --- Decoy: mimic the deploying player's appearance ---
 		// The Decoy offhand (device 2129) fires as a normal SPAWN_PET

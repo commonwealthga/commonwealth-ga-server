@@ -12,6 +12,7 @@
 #include "src/GameServer/Inventory/ConsumableReaper/ConsumableReaper.hpp"
 #include "src/GameServer/Stats/MatchStats.hpp"
 #include "src/GameServer/Combat/MissionAlerts/SendAlert.hpp"
+#include "src/GameServer/TgGame/TgPawn/CrewCredit.hpp"
 #include "src/GameServer/Utils/ObjectClassCache/ObjectClassCache.hpp"
 #include "src/GameServer/Utils/PerfProbe/PerfProbe.hpp"
 #include "src/GameServer/TgGame/_deployable_classify/DeployableClassify.hpp"
@@ -165,6 +166,7 @@ enum class DispatchTag : uint8_t {
 	TgGamePostLogin,              // Pre-seed PRI.r_TaskForce, then CallOriginal
 	SpectateVisualState,          // Diagnostic for black-screen/fade/view-target join races
 	DyingBeginState,              // CallOriginal then BotDied
+	CollisionProxyTouch,          // CallOriginal then crew prompt (DisplayCrewMessage native is stripped)
 	DeviceFiringEndState,         // CallOriginal then jetpack-flag clear
 	DeviceFiringBeginState,       // Rest device: set r_nRestDeviceSlot while resting (transient)
 	ServerStopFire,               // CallOriginal then RemoveEffectGroupsByCategory(stealth)
@@ -589,6 +591,8 @@ static DispatchTag ClassifyFunction(UFunction* fn) {
 		return DispatchTag::SpectateVisualState;
 	}
 	if (strcmp(name, "Function TgPawn.Dying.BeginState") == 0)                       return DispatchTag::DyingBeginState;
+	// Crew prompt disabled: the client shows the raw @@KEYBIND_...@@ token.
+	//if (strcmp(name, "Function TgGame.TgCollisionProxy.Touch") == 0)                 return DispatchTag::CollisionProxyTouch;
 	if (strcmp(name, "Function TgDevice.DeviceFiring.EndState") == 0)                return DispatchTag::DeviceFiringEndState;
 	if (strcmp(name, "Function TgDevice.DeviceFiring.BeginState") == 0)              return DispatchTag::DeviceFiringBeginState;
 	if (strcmp(name, "Function TgGame.TgDevice.ServerStopFire") == 0)                return DispatchTag::ServerStopFire;
@@ -1504,6 +1508,23 @@ void __fastcall UObject__ProcessEvent::Call(UObject* Object, void* edx, UFunctio
 			    ObjectClassCache::ClassNameContains(Dev->Instigator, "TgPawn")) {
 				ConsumableReaper::Arm((ATgPawn*)Dev->Instigator, Dev);
 			}
+		}
+		break;
+	}
+
+	case DispatchTag::CollisionProxyTouch: {
+		CallOriginal(Object, edx, Function, Params, Result);
+		// TgPawn.Touch calls DisplayCrewMessage under these same conditions.
+		ATgCollisionProxy* Proxy = (ATgCollisionProxy*)Object;
+		if (!Proxy || !Params || !ObjectClassCache::ClassNameContains(Proxy->Owner, "TgPawn")) break;
+		ATgPawn* Bot = (ATgPawn*)Proxy->Owner;
+		if (!Bot->s_bIsCrewable || Bot->s_UseProxy != Proxy) break;
+		AActor* Other = ((ATgCollisionProxy_eventTouch_Parms*)Params)->Other;
+		if (!Other || !ObjectClassCache::ClassNameContains(Other, "TgPawn")) break;
+		ATgPlayerController* PC = CrewCredit::PlayerControllerOf((ATgPawn*)Other);
+		if (PC && PC->Player && Bot->CanBeCrewedBy((ATgPawn*)Other)) {
+			// 23444 = "Press @@KEYBIND_PICKUP_PUTDOWN_DEPLOYABLE@@ to crew the bot."
+			SendAlert::Send((UNetConnection*)PC->Player, 23444, /*Normal*/ 1, /*Regular*/ 0, 3.0f);
 		}
 		break;
 	}

@@ -23,7 +23,11 @@ void __fastcall TgPawn_Character__SendMarshal::Call(
 	// This is the shared sender for the engine's threshold flush and the direct
 	// SendCombatMessage callers. The periodic flusher deliberately does not come through here:
 	// it enqueues on the normal queue without this inline drain/flush workaround.
-	AController* Controller = Pawn->Controller;
+	// While crewing/hacking, the player's controller is on the bot, not on this body.
+	const bool bCrewing = Pawn->r_bIsHacking && Pawn->s_HackedBot &&
+		Pawn->s_HackedBot->r_ControlPawn == (ATgPawn*)Pawn;
+	APawn* ControlledPawn = bCrewing ? (APawn*)Pawn->s_HackedBot : (APawn*)Pawn;
+	AController* Controller = ControlledPawn->Controller;
 	if (!Controller || Controller->bDeleteMe) return;
 	// Only a PlayerController owns a client connection; AIController has no Player field.
 	if (!ObjectClassCache::ClassNameContains(Controller, "PlayerController")) return;
@@ -32,7 +36,7 @@ void __fastcall TgPawn_Character__SendMarshal::Call(
 	if (!Connection || (uintptr_t)Connection < 0x10000) return;
 	// Never deliver through a connection/controller that no longer belongs to this pawn.
 	if (Connection->Actor != PC) return;
-	if (PC->Pawn != (APawn*)Pawn) return;
+	if (PC->Pawn != ControlledPawn) return;
 
 	void* MarshalChannel = *(void**)((char*)Connection + kConnMarshalChannelOffset);
 	// Without a live channel the native enqueue is a no-op, so skip the drain and flush too.

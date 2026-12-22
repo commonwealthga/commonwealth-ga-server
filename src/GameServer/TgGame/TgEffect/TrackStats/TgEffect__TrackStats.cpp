@@ -14,6 +14,7 @@
 #include "src/GameServer/TgGame/TgPawn/TrackHealing/TgPawn__TrackHealing.hpp"
 #include "src/GameServer/TgGame/TgPawn/TrackKill/TgPawn__TrackKill.hpp"
 #include "src/GameServer/TgGame/TgPawn/TrackKilledBot/TgPawn__TrackKilledBot.hpp"
+#include "src/GameServer/TgGame/TgPawn/CrewCredit.hpp"
 #include "src/GameServer/TgGame/Morale/MoraleCredit.hpp"
 #include "src/GameServer/GameModes/MatchGate.hpp"
 #include "src/GameServer/Stats/MatchStats.hpp"
@@ -221,6 +222,10 @@ void FireSaveDeathInfoForZoomCam(ATgPawn* Victim, ATgPawn* KillerForUC,
 	parms.DeviceID    = deviceId;
 	parms.bPetKill    = bPetKill ? 1 : 0;
 	Victim->ProcessEvent(pFnSaveDeath, &parms, nullptr);
+
+	// A driven bot already shows the driver's name; don't also name its spawner.
+	if (CrewCredit::IsDriven(KillerForUC) &&
+	    Victim->m_DeathZoomInfo.Killer == KillerForUC) Victim->m_DeathZoomInfo.OwnerPRI = nullptr;
 }
 
 }  // namespace
@@ -272,6 +277,8 @@ void __fastcall TgEffect__TrackStats::Call(UTgEffect* /*Effect*/, void* /*edx*/,
 					(UObject*)Impact.dw[0x54 / 4]);
 				FireSaveDeathInfoForZoomCam(victim, victim, nullptr,
 				                            selfDeviceId, false);
+				FireSaveDeathInfoForZoomCam(CrewCredit::DriverKilledWith(victim), Instigator, nullptr,
+				                            selfDeviceId, false);
 				MatchStats::OnKill(victim, nullptr, victim, selfDeviceId,
 				                   /*is_pet_kill=*/false, /*is_self_kill=*/true);
 			}
@@ -320,8 +327,7 @@ void __fastcall TgEffect__TrackStats::Call(UTgEffect* /*Effect*/, void* /*edx*/,
 	// Resolve pet → owner for scoreboard credit (kills/damage/heal credit a
 	// player, never a pet bot's own PRI). TrackKill does its own resolution
 	// internally; we only need this for the non-TrackKill paths.
-	ATgPawn* damageCreditPawn = Instigator;
-	if (Instigator->r_Owner != nullptr) damageCreditPawn = Instigator->r_Owner;
+	ATgPawn* damageCreditPawn = CrewCredit::Responsible(Instigator);
 
 	// Device that caused this event — same fire-mode reference the kill
 	// attribution below uses (FImpactInfo @ 0x54), resolved to an asm device
@@ -385,9 +391,7 @@ void __fastcall TgEffect__TrackStats::Call(UTgEffect* /*Effect*/, void* /*edx*/,
 		    damagerForHistory->r_ControlPawn != nullptr) {
 			damagerForHistory = damagerForHistory->r_ControlPawn;
 		}
-		if (damagerForHistory->r_Owner != nullptr) {
-			damagerForHistory = damagerForHistory->r_Owner;
-		}
+		damagerForHistory = CrewCredit::Responsible(damagerForHistory);
 		// Self-damage and consecutive same-damager hits don't shift —
 		// otherwise a single sustained hose would clobber m_SecondToLastDamager
 		// with its own pawn over and over.
@@ -461,7 +465,8 @@ void __fastcall TgEffect__TrackStats::Call(UTgEffect* /*Effect*/, void* /*edx*/,
 			// passing the pet as Killer (with r_Owner resolved internally).
 			ATgPawn* KillerOwner = nullptr;
 			bool     isPetKill   = false;
-			if (DamagerPawn->r_Owner != nullptr) {
+			// A driven bot's kill is the driver's own, not a pet kill.
+			if (DamagerPawn->r_Owner != nullptr && !CrewCredit::IsDriven(DamagerPawn)) {
 				KillerOwner = DamagerPawn->r_Owner;
 				isPetKill   = true;
 			}
@@ -485,6 +490,10 @@ void __fastcall TgEffect__TrackStats::Call(UTgEffect* /*Effect*/, void* /*edx*/,
 			// non-player victims (bots), so call unconditionally.
 			FireSaveDeathInfoForZoomCam(Victim, DamagerPawn, KillerOwner,
 			                            killerDeviceId, isPetKill);
+
+			// The driver dies with the bot, but only the bot took the hit.
+			FireSaveDeathInfoForZoomCam(CrewCredit::DriverKilledWith(Victim), DamagerPawn,
+			                            KillerOwner, killerDeviceId, isPetKill);
 
 			if (Logger::IsChannelEnabled("kills")) {
 				ATgPawn* logCreditPawn = isPetKill ? KillerOwner : DamagerPawn;
@@ -521,7 +530,13 @@ void __fastcall TgEffect__TrackStats::Call(UTgEffect* /*Effect*/, void* /*edx*/,
 			//      CGameClient+0xf0) the local AddKillAlert uses via
 			//      vtable[0x734], just reached over the wire. Drives the
 			//      center-screen toast + sound effect.
-			ATgPawn* CreditPawn = isPetKill ? KillerOwner : DamagerPawn;
+			ATgPawn* CreditPawn = isPetKill ? KillerOwner : CrewCredit::Responsible(DamagerPawn);
+			ATgPlayerController* CreditPC = CrewCredit::PlayerControllerOf(CreditPawn);
+
+			// Null = "You defeated X" instead of "Your <pet> defeated X".
+			wchar_t* petName = (isPetKill && DamagerPawn->PlayerReplicationInfo)
+				? DamagerPawn->PlayerReplicationInfo->PlayerName.Data
+				: nullptr;
 
 			// STYPE_KILLS / STYPE_KILLS_BOT / STYPE_ASSISTS — only enemy
 			// kills count toward the scoreboard. TrackKill on the victim
@@ -549,16 +564,14 @@ void __fastcall TgEffect__TrackStats::Call(UTgEffect* /*Effect*/, void* /*edx*/,
 			}
 
 			if (CreditPawn != nullptr && CreditPawn != Victim &&
-			    IsRealPlayer(CreditPawn->Controller) &&
+			    CreditPC != nullptr &&
 			    Victim->PlayerReplicationInfo != nullptr) {
-				ATgPlayerController* KillerPC = (ATgPlayerController*)CreditPawn->Controller;
+				ATgPlayerController* KillerPC = CreditPC;
 				wchar_t* killedSrc = Victim->PlayerReplicationInfo->PlayerName.Data;
-				wchar_t* killerSrc = (isPetKill && DamagerPawn->PlayerReplicationInfo)
-					? DamagerPawn->PlayerReplicationInfo->PlayerName.Data
-					: (wchar_t*)L"";
+				wchar_t* killerSrc = petName ? petName : (wchar_t*)L"";
 
 				// Path 1: ClientAddKilled (kill-feed widget).
-				FireClientAddKilled(KillerPC, killedSrc, killerSrc, /*killerWasPlayer=*/!isPetKill);
+				FireClientAddKilled(KillerPC, killedSrc, killerSrc, /*killerWasPlayer=*/petName == nullptr);
 
 				// Path 2: Center-screen kill toast via CHAT_MESSAGE piggyback.
 				// The client's AddKillAlert (vtable[0x734] @ 0x10964810) builds
@@ -575,10 +588,7 @@ void __fastcall TgEffect__TrackStats::Call(UTgEffect* /*Effect*/, void* /*edx*/,
 				// "You defeated <victim>!" template is used instead.
 				UNetConnection* KillerConn = (UNetConnection*)KillerPC->Player;
 				if (KillerConn && (uintptr_t)KillerConn >= 0x10000) {
-					wchar_t* petSrc = (isPetKill && DamagerPawn->PlayerReplicationInfo)
-						? DamagerPawn->PlayerReplicationInfo->PlayerName.Data
-						: nullptr;
-					SendKillAlert::Call(KillerConn, killedSrc, petSrc);
+					SendKillAlert::Call(KillerConn, killedSrc, petName);
 				}
 
 				// Assist alerts — per user spec, ONLY fire on player victims
@@ -609,8 +619,8 @@ void __fastcall TgEffect__TrackStats::Call(UTgEffect* /*Effect*/, void* /*edx*/,
 							if (damageAssists[j] == assister) { dup = true; break; }
 						}
 						if (dup) continue;
-						if (!IsRealPlayer(assister->Controller)) continue;
-						ATgPlayerController* AssistPC = (ATgPlayerController*)assister->Controller;
+						ATgPlayerController* AssistPC = CrewCredit::PlayerControllerOf(assister);
+						if (!AssistPC) continue;
 						SendAssistAlert(AssistPC, killedSrc, killerNameForAssist);
 					}
 
@@ -917,6 +927,10 @@ void __fastcall TgEffect__TrackStats::Call(UTgEffect* /*Effect*/, void* /*edx*/,
 
 	// skal: handle shatter specifically here when the engine didn't do it properly
 	if ((iTargetDeviceModeId==0)&&(creditDeviceId==2113)) iTargetDeviceModeId=2134;
+
+	// A bot is judged by the mode that spawned it, so morale-spawned bots (Personal
+	// Vandal) never earn morale, driven or not.
+	if (Instigator->s_nSpawnerDeviceModeId > 0) iTargetDeviceModeId = Instigator->s_nSpawnerDeviceModeId;
 
 	MoraleCredit::Award(damageCreditPawn, magnitude, isHeal,
 	                    fMissingHealth, iTargetDeviceModeId);

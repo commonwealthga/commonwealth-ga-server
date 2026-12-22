@@ -1474,7 +1474,8 @@ static const BlockClassEntry g_blockClassTable[] = {
     { BIDX_TgGame_TgPawn_Character, &Class_TgGame_TgPawn_Boss },
     { BIDX_TgGame_TgPawn_Character, &Class_TgGame_TgPawn_Boss_Destroyer },
     { BIDX_TgGame_TgPawn_Character, &Class_TgGame_TgPawn_Brawler },
-    { BIDX_TgGame_TgPawn_Character, &Class_TgGame_TgPawn_CTR },
+    // TgPawn_CTR extends TgPawn_Robot, not TgPawn_Character: this row read past the end of the pawn and emitted foreign rep indices.
+    // { BIDX_TgGame_TgPawn_Character, &Class_TgGame_TgPawn_CTR },
     { BIDX_TgGame_TgPawn_Character, &Class_TgGame_TgPawn_ColonyEye },
     { BIDX_TgGame_TgPawn_Character, &Class_TgGame_TgPawn_Dismantler },
     { BIDX_TgGame_TgPawn_Character, &Class_TgGame_TgPawn_DuneCommander },

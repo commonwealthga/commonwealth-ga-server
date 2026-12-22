@@ -8,6 +8,7 @@
 #include "src/GameServer/Utils/ObjectClassCache/ObjectClassCache.hpp"
 #include "src/IpcClient/IpcClient.hpp"
 #include "src/Shared/IpcProtocol.hpp"
+#include "src/GameServer/TgGame/TgPawn/CrewCredit.hpp"
 #include "src/Utils/Logger/Logger.hpp"
 #include "lib/nlohmann/json.hpp"
 #include <map>
@@ -546,7 +547,7 @@ void MatchStats::OnKill(ATgPawn* CreditPawn, ATgPawn* PetPawn, ATgPawn* Victim,
 
     const bool victimIsPlayer = IsRealPlayer(Victim->Controller);
     const bool killerIsPlayer =
-        CreditPawn != nullptr && IsRealPlayer(CreditPawn->Controller);
+        CrewCredit::PlayerControllerOf(CreditPawn) != nullptr;
     if (!victimIsPlayer && !killerIsPlayer) return;  // bot-vs-bot: skip
 
     int flags = 0;

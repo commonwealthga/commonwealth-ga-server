@@ -3,6 +3,7 @@
 #include "src/GameServer/GameModes/Hardcore/Hardcore.hpp"
 #include "src/GameServer/Stats/MatchStats.hpp"
 #include "src/GameServer/Utils/ObjectClassCache/ObjectClassCache.hpp"
+#include "src/GameServer/TgGame/TgPawn/CrewCredit.hpp"
 #include "src/Utils/Logger/Logger.hpp"
 
 // Called on the dying pawn from TgPawn::Died().
@@ -10,6 +11,7 @@
 void __fastcall TgPawn__TrackDeath::Call(ATgPawn* Pawn, void* edx) {
 	LogCallBegin();
 	CallOriginal(Pawn, edx);
+	CrewCredit::NoteDeath(Pawn);
 
 	// -changeteam / autobalance suicide: administrative respawn, not a
 	// death — no counter, no event (design 2026-06-12).

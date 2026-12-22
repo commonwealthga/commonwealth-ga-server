@@ -123,6 +123,10 @@ public:
 		return flag;
 	}
 
+	// Marks _Crew_Bots (bot type 896) crewable and spawns the s_UseProxy that
+	// PickupNearestBot searches for. Call once the bot's team is final.
+	static void SetupCrewable(ATgPawn* Bot, int nBotId);
+
 	// Helper used by spawn-Z-lift callers (SpawnNextBot, SpawnObjectiveBot,
 	// SpawnPet, SpawnWave, PlayerActions::SpawnBot). Returns the primary
 	// cylinder dimensions — same as what ApplyBotCollisionData installs.

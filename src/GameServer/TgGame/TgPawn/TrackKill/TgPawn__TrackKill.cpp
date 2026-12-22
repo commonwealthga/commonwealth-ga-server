@@ -1,4 +1,5 @@
 #include "src/GameServer/TgGame/TgPawn/TrackKill/TgPawn__TrackKill.hpp"
+#include "src/GameServer/TgGame/TgPawn/CrewCredit.hpp"
 #include "src/Utils/Logger/Logger.hpp"
 #include <cstring>
 
@@ -38,10 +39,7 @@ void __fastcall TgPawn__TrackKill::Call(ATgPawn* Pawn, void* edx, ATgPawn* Kille
 	};
 
 	// Pet → owner resolution for credit recipient.
-	ATgPawn* CreditPawn = Killer;
-	if (Killer->r_Owner != nullptr) {
-		CreditPawn = Killer->r_Owner;
-	}
+	ATgPawn* CreditPawn = CrewCredit::Responsible(Killer);
 
 	const bool victimWasHuman = IsRealPlayer(Pawn->Controller);
 	const int  scoreIndex     = victimWasHuman ? 1 : 10;  // STYPE_KILLS vs STYPE_KILLS_BOT
@@ -75,7 +73,7 @@ void __fastcall TgPawn__TrackKill::Call(ATgPawn* Pawn, void* edx, ATgPawn* Kille
 		if (candidate == nullptr || candidate == CreditPawn || candidate == Pawn) continue;
 
 		// Only credit human assisters.
-		if (!IsRealPlayer(candidate->Controller)) continue;
+		if (!CrewCredit::PlayerControllerOf(candidate)) continue;
 
 		// Deduplicate against earlier candidates we already credited.
 		bool duplicate = false;

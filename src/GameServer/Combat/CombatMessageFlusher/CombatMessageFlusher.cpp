@@ -139,9 +139,13 @@ static DestinationState ResolveDestination(const ClientConnectionData& cd, int32
 		if (Pawn->Controller == nullptr) return DestinationState::NotYet;
 		return DestinationState::Stale;
 	}
-	if (PC->Pawn != static_cast<APawn*>(Pawn)) return DestinationState::Stale;
+	// While crewing/hacking, PC drives the bot and the bot's AI holds the player's body.
+	const bool bCrewing = Pawn->r_bIsHacking && PC->Pawn != nullptr &&
+		PC->Pawn == static_cast<APawn*>(Pawn->s_HackedBot) &&
+		Pawn->s_HackedBot->r_ControlPawn == static_cast<ATgPawn*>(Pawn);
+	if (!bCrewing && PC->Pawn != static_cast<APawn*>(Pawn)) return DestinationState::Stale;
 	if (Pawn->Controller == nullptr) return DestinationState::NotYet;
-	if (Pawn->Controller != static_cast<AController*>(PC)) return DestinationState::Stale;
+	if (!bCrewing && Pawn->Controller != static_cast<AController*>(PC)) return DestinationState::Stale;
 	if (Pawn->s_nCharacterId <= 0 || Pawn->s_nCharacterId != cd.PlayerInfo.selected_character_id) return DestinationState::Stale;
 
 	char* channelBytes = reinterpret_cast<char*>(*reinterpret_cast<void**>(reinterpret_cast<char*>(Connection) + kConnMarshalChannelOffset));

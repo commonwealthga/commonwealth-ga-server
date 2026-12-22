@@ -10,6 +10,7 @@
 #include "WaveSchedule.hpp"
 #include <chrono>
 #include <deque>
+#include <string>
 #include <unordered_map>
 
 namespace WaveRevives {
@@ -49,6 +50,23 @@ bool Matches(const Ticket& t, AController* c) {
 		(int32_t)static_cast<APlayerController*>(c)->Player == t.connection;
 }
 
+void LogReviveState(const char* when, AController* c) {
+	if (!Logger::IsChannelEnabled("crew_respawn") || !c->Pawn) return;
+	auto* p = static_cast<ATgPawn*>(c->Pawn);
+	const std::string pcState(c->GetStateName().GetName());
+	const std::string pawnState(p->GetStateName().GetName());
+	Logger::Log("crew_respawn",
+		"%s pawnId=%d pcState=%s pawnState=%s ctrlOk=%d priOk=%d physics=%d hp=%d crewing=%d hacking=%d hackedBot=%p controlPawn=%p "
+		"weapon=%p inHand=%p activeDev=%p desiredInHand=%d posture=%d stun=%d resetChar=%d dying=%d repMove=%d bits3CC=%08x bits3D0=%08x bits3D8=%08x\n",
+		when, (int)p->r_nPawnId, pcState.c_str(), pawnState.c_str(), p->Controller == c,
+		p->PlayerReplicationInfo == c->PlayerReplicationInfo, (int)p->Physics, p->Health,
+		(int)p->r_bIsCrewing, (int)p->r_bIsHacking, (void*)p->s_HackedBot, (void*)p->r_ControlPawn,
+		(void*)p->Weapon, (void*)p->m_CurrentInHandDevice, (void*)p->m_ActiveDevice,
+		(int)p->r_eDesiredInHand, (int)p->r_ePosture, (int)p->r_eCurrentStunType,
+		p->r_nResetCharacter, p->r_nReplicateDying, (int)p->bReplicateMovement,
+		*(unsigned*)((char*)p + 0x3CC), *(unsigned*)((char*)p + 0x3D0), *(unsigned*)((char*)p + 0x3D8));
+}
+
 void Dispatch(ATgGame* game, Ticket ticket) {
 	auto it = queue.registered.find(ticket.controller);
 	if (it == queue.registered.end() || it->second.death != ticket.death) return;
@@ -65,7 +83,9 @@ void Dispatch(ATgGame* game, Ticket ticket) {
 		strcmp(c->GetStateName().GetName(), "Dead") != 0) return;
 	// Dead.Revive reuses its pawn (TgPlayerController.uc); no gear or actor creation.
 	if (ticket.connection) {
+		LogReviveState("before", c);
 		static_cast<ATgPlayerController*>(c)->eventRevive();
+		LogReviveState("after", c);
 	} else if (auto* fn = (UFunction*)ObjectCache::Find("Function TgAIController.Dead.Revive")) {
 		ATgAIController_eventRevive_Parms params{};
 		c->ProcessEvent(fn, &params, nullptr);

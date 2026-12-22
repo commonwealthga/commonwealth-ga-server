@@ -11,6 +11,7 @@
 #include "src/GameServer/Constants/Quality.hpp"
 #include "src/GameServer/Constants/DeviceIds.hpp"
 #include "src/GameServer/Constants/GameTypes.h"
+#include "src/GameServer/Constants/TgProperties.h"
 #include "src/Database/Database.hpp"
 #include "src/GameServer/Inventory/PermanentEffects.hpp"
 #include "src/Utils/Logger/Logger.hpp"
@@ -203,6 +204,10 @@ static const InventoryApplyPropertyFn InventoryApplyPropertyNative = (InventoryA
 // device-equip effect_group_ids appears twice in asm_data_set_effect_groups
 // (verified against server.db), so the JOIN emits each effect row once.
 // ---------------------------------------------------------------------------
+// Personal Vandal repair switch. false = original behavior (cannot be repaired).
+static constexpr bool kPersonalVandalRepairable = true;
+static constexpr int  kDeviceMechNoHealingOrRepair = 6018;  // carried only by bot 1500
+
 void Inventory::ApplyDeviceEquipEffects(ATgPawn* Pawn, int deviceId) {
 	if (Pawn == nullptr || Pawn->s_Properties.Data == nullptr) return;
 
@@ -225,6 +230,12 @@ void Inventory::ApplyDeviceEquipEffects(ATgPawn* Pawn, int deviceId) {
 		int   calcMethod = sqlite3_column_int   (stmt, 2);
 		int   classResId = sqlite3_column_int   (stmt, 3);
 		int   reqSkillId = sqlite3_column_int   (stmt, 4);
+
+		// Skips only the -100% repair-received effect; the device's protections still apply.
+		if (kPersonalVandalRepairable && deviceId == kDeviceMechNoHealingOrRepair &&
+		    propId == GA_PROPERTY::TGPID_EFFECT_REPAIR_MODIFIER_SELF) {
+			continue;
+		}
 
 		// class 157 TgEffectBuff → register in source pawn's buff registry.
 		// devInst=0 (wildcard) so it applies to every outgoing

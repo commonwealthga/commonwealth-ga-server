@@ -525,6 +525,42 @@ void TgGame__SpawnBotById::EquipInHandDevice(
 }
 
 
+void TgGame__SpawnBotById::SetupCrewable(ATgPawn* Bot, int nBotId) {
+	constexpr int kBotTypeCrewBots = 896;  // valid value "_Crew_Bots"
+	if (!Bot || Bot->s_UseProxy) return;
+
+	float radiusFt = 0.0f;
+	sqlite3* db = Database::GetConnection();
+	sqlite3_stmt* stmt = nullptr;
+	if (db && sqlite3_prepare_v2(db,
+		"SELECT crew_control_radius FROM asm_data_set_bots "
+		"WHERE bot_id = ? AND bot_type_value_id = ? LIMIT 1;",
+		-1, &stmt, nullptr) == SQLITE_OK) {
+		sqlite3_bind_int(stmt, 1, nBotId);
+		sqlite3_bind_int(stmt, 2, kBotTypeCrewBots);
+		if (sqlite3_step(stmt) == SQLITE_ROW)
+			radiusFt = (float)sqlite3_column_double(stmt, 0);
+		sqlite3_finalize(stmt);
+	}
+	if (radiusFt <= 0.0f) return;
+
+	Bot->s_bIsCrewable = 1;
+
+	ATgCollisionProxy* Proxy = (ATgCollisionProxy*)Bot->Spawn(
+		ClassPreloader::GetClass("Class TgGame.TgCollisionProxy"),
+		Bot, FName(), Bot->Location, Bot->Rotation, nullptr, 1);
+	if (Proxy) {
+		Proxy->SetOwner(Bot);
+		Proxy->SetBase(Bot, FVector(0, 0, 0), nullptr, FName());
+		Bot->s_UseProxy = Proxy;
+		// Resize last: SetCollisionSize touches pawns already in range, and
+		// TgPawn.Touch only shows the crew prompt once s_UseProxy is set.
+		Proxy->SetCollisionSize(radiusFt * 16.0f, GetBotCollisionData(nBotId).collision_halfHeight);
+	}
+	Logger::Log("pet_spawn", "SetupCrewable: bot=0x%p botId=%d radius=%.0fuu proxy=0x%p\n",
+		Bot, nBotId, radiusFt * 16.0f, Proxy);
+}
+
 // Pack-pet limit (prop 154 MAX_PLACEABLE_ENTITIES_OUT > 1 on the spawning fire
 // mode, e.g. Spider Grenades = 3): suicide the oldest live pets spawned by the
 // same owner + fire mode until (live + new) fits the limit. Oldest = lowest
@@ -1179,6 +1215,9 @@ ATgPawn* __fastcall TgGame__SpawnBotById::Call(
 	// Bot->bSkipActorPropertyReplication = 0;
 	// Bot->NetPriority = 10;
 	// Bot->NetUpdateFrequency = 10;
+
+	// Owned pets get their real team in TgDeviceFire::SpawnPet, which calls this itself.
+	if (pOwnerPawn == nullptr) SetupCrewable(Bot, nBotId);
 
 	GiveDevicesFromBotConfig(Bot, BotRepInfo, nBotId);
 

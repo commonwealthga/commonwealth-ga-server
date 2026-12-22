@@ -7,9 +7,12 @@
 
 #include "lib/nlohmann/json.hpp"
 
+#include "src/GameServer/Engine/Pawn/IsNetRelevantFor/Pawn__IsNetRelevantFor.hpp"
 #include "src/GameServer/Storage/ClientConnectionsData/ClientConnectionsData.hpp"
 #include "src/GameServer/Storage/PlayerRegistry/PlayerRegistry.hpp"
 #include "src/GameServer/Stats/MatchStats.hpp"
+#include "src/GameServer/TgGame/TgPawn/CrewCredit.hpp"
+#include "src/GameServer/Utils/ObjectClassCache/ObjectClassCache.hpp"
 #include "src/IpcClient/IpcClient.hpp"
 #include "src/Shared/IpcProtocol.hpp"
 #include "src/Utils/Logger/Logger.hpp"
@@ -419,6 +422,30 @@ bool TrySendBotLoadoutRefresh(ATgPawn* bot) {
     std::string guid;
     for (const auto& kv : g_states) {
         if (kv.second.possessed_bot == bot) { guid = kv.first; break; }
+    }
+    // In-game crewing/hacking (no -possess state): resolve the session through
+    // the controlling pawn and do the device setup ExecutePossess does.
+    if (guid.empty() && bot->r_bIsHacked && bot->r_ControlPawn) {
+        for (const auto& kv : GClientConnectionsData) {
+            if ((ATgPawn*)kv.second.Pawn == bot->r_ControlPawn) {
+                guid = kv.second.SessionGuid;
+                break;
+            }
+        }
+        if (guid.empty()) return false;
+
+        CrewCredit::NoteDriver(bot, bot->r_ControlPawn);
+        Pawn__IsNetRelevantFor::EnableDriverRelevancy(bot);
+        SetBotDevicesReplication(bot, true);
+        if (bot->m_CurrentInHandDevice) {
+            bot->Weapon = (AWeapon*)bot->m_CurrentInHandDevice;
+            bot->m_CurrentInHandDevice->Instigator = (APawn*)bot;
+            if (bot->InvManager)
+                bot->eventSetActiveWeapon((AWeapon*)bot->m_CurrentInHandDevice, 0, 1);
+        }
+        // UC lifts CTR immunity on first crew only client-side or for CTF objective bots.
+        if (bot->r_Owner && ObjectClassCache::ClassNameContains(bot, "TgPawn_CTR"))
+            ((ATgPawn_CTR*)bot)->m_bIsImmune = 0;
     }
     if (guid.empty()) return false;
 

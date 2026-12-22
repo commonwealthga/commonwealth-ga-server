@@ -4,6 +4,7 @@
 #include <cstdlib>
 #include <map>
 #include <mutex>
+#include <set>
 #include <string>
 
 #include "sqlite3.h"
@@ -19,6 +20,9 @@ std::map<int, std::map<char, std::map<int, int>>> g_innateTable;
 // device_id → letter → prop_id (the prop this letter targets on this device,
 // derived from any blueprint of this device — first-seen wins)
 std::map<int, std::map<char, int>> g_letterToProp;
+
+// Devices with a fire mode that spawns a bot. Their damage comes from the pet.
+std::set<int> g_petDevices;
 
 std::once_flag g_initOnce;
 
@@ -157,6 +161,16 @@ void DoInit() {
     }
     sqlite3_finalize(stmt);
 
+    if (sqlite3_prepare_v2(db,
+            "SELECT DISTINCT device_id FROM asm_data_set_devices_data_set_device_modes "
+            "WHERE bot_id > 0", -1, &stmt, nullptr) == SQLITE_OK) {
+        while (sqlite3_step(stmt) == SQLITE_ROW)
+            g_petDevices.insert(sqlite3_column_int(stmt, 0));
+        sqlite3_finalize(stmt);
+    } else {
+        Logger::Log("db", "[ModResolver] Init: pet device query failed: %s\n", sqlite3_errmsg(db));
+    }
+
     Logger::Log("db", "[ModResolver] Init: indexed %d rows across %d devices\n",
         rows, (int)g_innateTable.size());
 }
@@ -188,6 +202,8 @@ int LookupLetterProp(int device_id, char letter) {
         auto li = di->second.find(letter);
         if (li != di->second.end()) return li->second;
     }
+    // No 'd' in the pool: Effect Damage does nothing for a pet, so use Pet Damage.
+    if (letter == 'd' && g_petDevices.count(device_id)) return 350;
     // Device pool has no entry for this letter — fall back to the canonical
     // single-prop mapping so generic kits still attach.
     auto df = kDefaultLetterProp.find(letter);

@@ -30,4 +30,8 @@ public:
 	static inline int __fastcall CallOriginal(APawn* Pawn, void* edx, AActor* RealViewer, AActor* ViewTarget, float* SrcLocation) {
 		return m_original(Pawn, edx, RealViewer, ViewTarget, SrcLocation);
 	}
+
+	// Keeps the driver's owner-only actors (devices) relevant to the driver while Bot is
+	// crewed, as AVehicle::IsRelevancyOwnerFor does for vehicles. Patches Bot's class vtable once.
+	static void EnableDriverRelevancy(ATgPawn* Bot);
 };
