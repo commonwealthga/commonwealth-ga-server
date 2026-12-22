@@ -22,7 +22,7 @@ void __fastcall GameEngine__Tick::Call(void* Engine, void* edx, float DeltaSecon
 	{ PerfProbe::Scope _p(PerfProbe::SLOT_IPC_DRAIN); IpcClient::DrainInbound(); }
 	// MissionAlerts self-throttles to ~1Hz off WorldInfo.TimeSeconds.
 	{ PerfProbe::Scope _p(PerfProbe::SLOT_MISSION_ALERTS); MissionAlerts::Tick(); }
-	// CombatMessageFlusher self-throttles to ~10Hz; drains per-pawn accumulators
+	// CombatMessageFlusher self-throttles to ~5Hz; drains per-pawn accumulators
 	// that the engine's 21-record / 101-index threshold (FUN_109f9bc0) would
 	// otherwise hold indefinitely for sparse damage events.
 	{ PerfProbe::Scope _p(PerfProbe::SLOT_COMBAT_FLUSH); CombatMessageFlusher::Tick(); }

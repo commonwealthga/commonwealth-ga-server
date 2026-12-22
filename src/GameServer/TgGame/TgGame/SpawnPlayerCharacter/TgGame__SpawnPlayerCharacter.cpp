@@ -422,6 +422,7 @@ ATgPawn_Character* __fastcall TgGame__SpawnPlayerCharacter::Call(ATgGame* Game, 
 	PlayerController->Pawn = newpawn;
 	newpawn->Controller = PlayerController;
 	GClientConnectionsData[ConnectionIndex].Pawn = newpawn;
+	GClientConnectionsData[ConnectionIndex].combatPacing = {};
 	// Possess is deferred to the end of this function (after inventory /
 	// cosmetics / PRI / RCST run) — see the explicit eventPossess call before
 	// the EXIT snapshot block. Relying on engine RestartPlayer to call Possess
