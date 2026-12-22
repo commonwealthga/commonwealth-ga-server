@@ -317,6 +317,11 @@ bool Config::GetDumpKismet() {
 	return val == L"1" || val == L"true";
 }
 
+std::string Config::GetMapSaveTest() {
+	ParsedOptions options = CommandLineParser::ParseCommandLine();
+	return CommandLineParser::WideToUtf8(options.switches[L"mapsavetest"]);
+}
+
 bool Config::GetNativeWindowsRuntime() {
 	ParsedOptions options = CommandLineParser::ParseCommandLine();
 	std::wstring val = options.switches[L"nativewindows"];

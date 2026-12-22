@@ -48,6 +48,8 @@ public:
 	// Switch: -dumpkismet=1. Default: false. Writes <LogDir>/kismet_<Map>.json
 	// for tools/kismet-viewer/index.html.
 	static bool GetDumpKismet();
+	// Switch: -mapsavetest=<MapName>. Default: empty (off). See MapSaveTest.hpp.
+	static std::string GetMapSaveTest();
 	// True only for the native Windows control-server spawn path. The game
 	// DLL is still a Windows binary under Wine, so _WIN32 cannot distinguish
 	// host runtime.

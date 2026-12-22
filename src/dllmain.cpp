@@ -791,6 +791,9 @@ BOOL WINAPI DllMain(HINSTANCE hinstDLL, DWORD fdwReason, LPVOID lpReserved)
             if (Config::GetDumpMapData()) {
                 Logger::EnableChannel("mapdump");
             }
+            if (!Config::GetMapSaveTest().empty()) {
+                Logger::EnableChannel("mapsave");
+            }
             // Optional: truncate every enabled channel's log file at boot so
             // repeated test runs start from a clean slate. Off by default;
             // turn on with -clearlogs=1 in the launcher invocation.

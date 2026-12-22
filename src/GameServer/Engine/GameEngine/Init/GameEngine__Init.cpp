@@ -3,6 +3,7 @@
 #include "src/GameServer/Misc/AssemblyDatManager/LoadAssemblyDat/AssemblyDatManager__LoadAssemblyDat.hpp"
 #include "src/GameServer/Engine/LaunchEngineLoop/LoadStartupPackages/LoadStartupPackages.hpp"
 #include "src/GameServer/Utils/EngineLoad/EngineLoad.hpp"
+#include "src/GameServer/Utils/MapSaveTest/MapSaveTest.hpp"
 #include "src/GameServer/Replication/ReplicationDefaults/ReplicationDefaults.hpp"
 #include "src/Utils/Logger/Logger.hpp"
 
@@ -106,6 +107,8 @@ void GameEngine__Init::Call(void* GameEngine) {
 	ReplicationDefaults::Apply();
 
 	GameEngine__Init::CallOriginal(GameEngine);
+
+	MapSaveTest::RunIfRequested();
 
 	LogCallEnd();
 }

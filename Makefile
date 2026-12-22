@@ -24,6 +24,7 @@ SOURCE_FILES= \
 			  $(SRC_DIR)/GameServer/Utils/EngineLoad/EngineLoad.cpp \
 			  $(SRC_DIR)/GameServer/Utils/ActorCache/ActorCache.cpp \
 			  $(SRC_DIR)/GameServer/Utils/FireSockets/FireSockets.cpp \
+			  $(SRC_DIR)/GameServer/Utils/MapSaveTest/MapSaveTest.cpp \
 			  $(SRC_DIR)/GameServer/Utils/PerfProbe/PerfProbe.cpp \
 			  $(SRC_DIR)/GameServer/Utils/StealthVisibility/StealthVisibility.cpp \
 			  $(SRC_DIR)/GameServer/Replication/ReplicationDefaults/ReplicationDefaults.cpp \
