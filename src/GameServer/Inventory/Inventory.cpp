@@ -12,6 +12,7 @@
 #include "src/GameServer/Constants/DeviceIds.hpp"
 #include "src/GameServer/Constants/GameTypes.h"
 #include "src/Database/Database.hpp"
+#include "src/GameServer/Inventory/PermanentEffects.hpp"
 #include "src/Utils/Logger/Logger.hpp"
 #include "src/GameServer/Globals.hpp"
 #include <algorithm>
@@ -208,12 +209,7 @@ void Inventory::ApplyDeviceEquipEffects(ATgPawn* Pawn, int deviceId) {
 	sqlite3* db = Database::GetConnection();
 	if (db == nullptr) return;
 
-	static const char* kSql =
-		"SELECT e.prop_id, e.base_value, e.calc_method_value_id, e.class_res_id, eg.required_skill_id "
-		"FROM asm_data_set_device_effect_groups deg "
-		"JOIN asm_data_set_effect_groups eg ON eg.effect_group_id = deg.effect_group_id "
-		"JOIN asm_data_set_effects e ON e.effect_group_id = deg.effect_group_id "
-		"WHERE deg.device_id = ? AND eg.lifetime_sec = 0";
+	static const char* kSql = PermanentEffects::DeviceSql;
 
 	sqlite3_stmt* stmt = nullptr;
 	if (sqlite3_prepare_v2(db, kSql, -1, &stmt, nullptr) != SQLITE_OK) {
@@ -369,29 +365,14 @@ void Inventory::ApplyRolledModEffects(ATgPawn* Pawn, int deviceId, int deviceIns
 	// distinct row, which silently collapsed N identical mods into a single
 	// buff entry — log evidence: "applied=1 effect(s) from 6 group(s)" with
 	// 320→368 instead of 320→608.
-	std::vector<int> uniqueIds(effectGroupIds.begin(), effectGroupIds.end());
-	std::sort(uniqueIds.begin(), uniqueIds.end());
-	uniqueIds.erase(std::unique(uniqueIds.begin(), uniqueIds.end()), uniqueIds.end());
-
 	// `asm_data_set_effect_groups` has duplicate rows per effect_group_id (the
 	// asm.dat capture pulls each row twice for unrelated reasons), so a plain
 	// JOIN doubled every effect — `applied=12 from 6 group(s)` instead of 6,
 	// inflating the fItemPercent slot to 2× its intended value. Filter the
 	// `lifetime_sec=0` constraint via a subquery instead so the JOIN can't
 	// multiply rows.
-	std::string sql =
-		"SELECT e.effect_group_id, e.prop_id, e.base_value, e.calc_method_value_id "
-		"FROM asm_data_set_effects e "
-		"WHERE e.effect_group_id IN (SELECT effect_group_id FROM asm_data_set_effect_groups WHERE lifetime_sec = 0) "
-		"  AND e.effect_group_id IN (";
-	for (size_t i = 0; i < uniqueIds.size(); ++i) {
-		if (i) sql += ',';
-		sql += std::to_string(uniqueIds[i]);
-	}
-	sql += ')';
-
-	sqlite3_stmt* stmt = nullptr;
-	if (sqlite3_prepare_v2(db, sql.c_str(), -1, &stmt, nullptr) != SQLITE_OK) {
+	sqlite3_stmt* stmt = PermanentEffects::PrepareMods(db, effectGroupIds, false);
+	if (!stmt) {
 		Logger::Log("inventory", "ApplyRolledModEffects: prepare failed: %s\n", sqlite3_errmsg(db));
 		return;
 	}
@@ -840,12 +821,7 @@ static void RemoveDeviceEquipEffects_impl(ATgPawn* Pawn, int deviceId) {
 	sqlite3* db = Database::GetConnection();
 	if (db == nullptr) return;
 
-	static const char* kSql =
-		"SELECT e.prop_id, e.base_value, e.calc_method_value_id, e.class_res_id, eg.required_skill_id "
-		"FROM asm_data_set_device_effect_groups deg "
-		"JOIN asm_data_set_effect_groups eg ON eg.effect_group_id = deg.effect_group_id "
-		"JOIN asm_data_set_effects e ON e.effect_group_id = deg.effect_group_id "
-		"WHERE deg.device_id = ? AND eg.lifetime_sec = 0";
+	static const char* kSql = PermanentEffects::DeviceSql;
 
 	sqlite3_stmt* stmt = nullptr;
 	if (sqlite3_prepare_v2(db, kSql, -1, &stmt, nullptr) != SQLITE_OK) {
@@ -939,23 +915,8 @@ static void RemoveRolledModEffects_impl(ATgPawn* Pawn, int deviceId, int deviceI
 	sqlite3* db = Database::GetConnection();
 	if (db == nullptr) return;
 
-	std::vector<int> uniqueIds(effectGroupIds.begin(), effectGroupIds.end());
-	std::sort(uniqueIds.begin(), uniqueIds.end());
-	uniqueIds.erase(std::unique(uniqueIds.begin(), uniqueIds.end()), uniqueIds.end());
-
-	std::string sql =
-		"SELECT e.effect_group_id, e.prop_id, e.base_value, e.calc_method_value_id "
-		"FROM asm_data_set_effects e "
-		"WHERE e.effect_group_id IN (SELECT effect_group_id FROM asm_data_set_effect_groups WHERE lifetime_sec = 0) "
-		"  AND e.effect_group_id IN (";
-	for (size_t i = 0; i < uniqueIds.size(); ++i) {
-		if (i) sql += ',';
-		sql += std::to_string(uniqueIds[i]);
-	}
-	sql += ')';
-
-	sqlite3_stmt* stmt = nullptr;
-	if (sqlite3_prepare_v2(db, sql.c_str(), -1, &stmt, nullptr) != SQLITE_OK) {
+	sqlite3_stmt* stmt = PermanentEffects::PrepareMods(db, effectGroupIds, false);
+	if (!stmt) {
 		Logger::Log("inventory", "RemoveRolledModEffects: prepare failed: %s\n", sqlite3_errmsg(db));
 		return;
 	}

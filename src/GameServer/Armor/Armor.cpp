@@ -2,6 +2,7 @@
 #include "src/GameServer/Armor/Armor.hpp"
 #include "src/GameServer/TgGame/TgPawn/ApplyBuff/TgPawn__ApplyBuff.hpp"
 #include "src/Database/Database.hpp"
+#include "src/GameServer/Inventory/PermanentEffects.hpp"
 #include "src/Utils/Logger/Logger.hpp"
 #include <algorithm>
 #include <cstdlib>
@@ -111,23 +112,8 @@ LookupEffectRows(const std::vector<int>& egids) {
     sqlite3* db = Database::GetConnection();
     if (!db) return out;
 
-    std::vector<int> uniq = egids;
-    std::sort(uniq.begin(), uniq.end());
-    uniq.erase(std::unique(uniq.begin(), uniq.end()), uniq.end());
-
-    std::string sql =
-        "SELECT e.effect_group_id, e.prop_id, e.base_value, e.calc_method_value_id, e.class_res_id "
-        "FROM asm_data_set_effects e "
-        "WHERE e.effect_group_id IN (SELECT effect_group_id FROM asm_data_set_effect_groups WHERE lifetime_sec = 0) "
-        "  AND e.effect_group_id IN (";
-    for (size_t i = 0; i < uniq.size(); ++i) {
-        if (i) sql += ',';
-        sql += std::to_string(uniq[i]);
-    }
-    sql += ')';
-
-    sqlite3_stmt* stmt = nullptr;
-    if (sqlite3_prepare_v2(db, sql.c_str(), -1, &stmt, nullptr) != SQLITE_OK) {
+    sqlite3_stmt* stmt = PermanentEffects::PrepareMods(db, egids, true);
+    if (!stmt) {
         Logger::Log("armor", "LookupEffectRows: prepare failed: %s\n", sqlite3_errmsg(db));
         return out;
     }
