@@ -7,6 +7,7 @@
 
 #include "lib/nlohmann/json.hpp"
 #include "src/ControlServer/ChatSession/ChatCommand.hpp"
+#include "src/ControlServer/CustomMaps/CustomMaps.hpp"
 #include "src/ControlServer/Database/Database.hpp"
 #include "src/ControlServer/EventService/EventApi.hpp"
 #include "src/ControlServer/Logger.hpp"
@@ -157,6 +158,13 @@ private:
         // Community events: read routes carry no user (anyone may view one).
         if (req.path.rfind("/event/", 0) == 0) {
             handle_event(req.path, body);
+            return;
+        }
+        if (req.path.rfind("/map/", 0) == 0) {
+            if (const auto reply = CustomMaps::Handle(req.path, body))
+                send_response(reply->status, reply->status == 200 ? "OK" : "Refused", reply->body.dump());
+            else
+                send_response(404, "Not Found", R"({"error":"unknown path"})");
             return;
         }
 

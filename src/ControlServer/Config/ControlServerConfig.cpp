@@ -146,6 +146,8 @@ ControlServerConfig ControlServerConfig::Load(const std::string& path) {
     if (j.contains("overlay_token"))      cfg.overlay_token      = j["overlay_token"].get<std::string>();
     if (j.contains("overlay_bind"))       cfg.overlay_bind       = j["overlay_bind"].get<std::string>();
     if (j.contains("settings_api_port"))  cfg.settings_api_port  = j["settings_api_port"].get<uint16_t>();
+    if (j.contains("settings_api_token")) cfg.settings_api_token = j["settings_api_token"].get<std::string>();
+    if (j.contains("custom_maps_source")) cfg.custom_maps_source = j["custom_maps_source"].get<std::string>();
     if (j.contains("settings_api_bind"))  cfg.settings_api_bind  = j["settings_api_bind"].get<std::string>();
     if (j.contains("startup_timeout_seconds"))
         cfg.startup_timeout_seconds = j["startup_timeout_seconds"].get<int>();

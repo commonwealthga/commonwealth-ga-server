@@ -226,6 +226,10 @@ struct ControlServerConfig {
     // same host. Requires admin_token — see PlayerSettingsHttpServer.
     uint16_t    settings_api_port  = 0;
     std::string settings_api_bind  = "127.0.0.1";
+    // The website's own token for that endpoint. Empty = admin_token.
+    std::string settings_api_token;
+    // Folder where the website keeps finished custom maps (CM_*.ut3). Empty = no playtests.
+    std::string custom_maps_source;
     int         startup_timeout_seconds = 120;
     std::string db_path            = "server.db";
     std::string crash_dir          = "Z:\\home\\zax\\games\\crashes";

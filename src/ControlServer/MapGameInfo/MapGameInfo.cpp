@@ -83,6 +83,19 @@ void MapGameInfo::Init() {
     }
     sqlite3_finalize(stmt);
 
+    // The client only knows shipped map ids, so a custom map goes out as its base map.
+    if (sqlite3_prepare_v2(db, "SELECT map_name, base_map FROM ga_custom_maps", -1, &stmt, nullptr) == SQLITE_OK) {
+        while (sqlite3_step(stmt) == SQLITE_ROW) {
+            const std::string name = SafeText(stmt, 0);
+            const auto base = g_byMapName.find(LowerCopy(SafeText(stmt, 1)));
+            if (base == g_byMapName.end()) continue;
+            MapGameRecord r = base->second;
+            r.map_name = name;
+            g_byMapName[LowerCopy(name)] = r;
+        }
+        sqlite3_finalize(stmt);
+    }
+
     Logger::Log("config",
         "MapGameInfo::Init — loaded %d map_game_info rows (skipped %d with NULL map_name)\n",
         loadedRows, skippedNoName);

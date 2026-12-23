@@ -25,6 +25,7 @@
 #include "src/ControlServer/NodeStore/NodeKeyVault.hpp"
 #include "src/ControlServer/SpectatorOverlay/OverlayHttpServer.hpp"
 #include "src/ControlServer/PlayerSettingsApi/PlayerSettingsHttpServer.hpp"
+#include "src/ControlServer/CustomMaps/CustomMaps.hpp"
 #include "src/ControlServer/SpectatorOverlay/SpectatorOverlayState.hpp"
 #include "src/ControlServer/SpectatorOverlay/MissionProgressState.hpp"
 #include "src/Shared/IpcProtocol.hpp"
@@ -1072,6 +1073,7 @@ int main(int argc, char* argv[]) {
     // TeamService schedules its invite-expiry timers on the same io_context.
     TeamService::SetIoContext(&io);
     EventService::Init(&io);
+    CustomMaps::Init(&io, &cfg);
 
     Logger::Log("main", "Binding TCP listener on port %d\n", (int)cfg.tcp_port);
     // Bind TCP listener (GA client connections)
@@ -1106,7 +1108,8 @@ int main(int argc, char* argv[]) {
     // overlay on purpose: this one is loopback-only and refuses to start
     // without admin_token, because it changes other accounts' preferences.
     PlayerSettingsHttpServer player_settings_http(
-        io, cfg.settings_api_bind, cfg.settings_api_port, cfg.admin_token);
+        io, cfg.settings_api_bind, cfg.settings_api_port,
+        cfg.settings_api_token.empty() ? cfg.admin_token : cfg.settings_api_token);
 
     Logger::Log("main", "All listeners bound\n");
 
