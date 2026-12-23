@@ -14,23 +14,25 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."
 import map_worker
 from map_worker import Failed, Worker
 
-BASES = {"MyMap": {"offered": True}, "Tied": {"offered": False}}
+BASES = {"MyMap": {"offered": True}, "Tied": {"offered": False}, "Points": {"offered": True, "payload": True}}
 
 
 class Fake(Worker):
     """Containers replaced by functions; hold keeps builds busy until set."""
     hold = None
     problems = ()
+    asked = ()
 
     def tool(self, job, step, request, inputs=()):
+        self.asked = [*self.asked, (step, request, [x[1] for x in inputs])]
         if step == "prepare":
             os.makedirs(job.work + "/kit")
             open(job.work + "/kit/a.udk", "w").close()
-            return {"packages": 1, "bytes": 2, "unresolved": [], "route": False}
+            return {"packages": 1, "bytes": 2, "unresolved": [], "route": False, "numbers": None}
         if step == "compare":
             with open(job.work + "/changes.txt", "w") as f:
                 f.write("delete Rock\n")
-            return {"summary": "1 deleted", "lines": 1, "skipped": []}
+            return {"summary": "1 deleted", "lines": 1, "skipped": [], "markers": []}
         return {"problems": list(self.problems)}
 
     def build(self, job, base, changes):
@@ -110,6 +112,26 @@ class Jobs(unittest.TestCase):
         steps = [e["step"] for e in self.events(a) if e["type"] == "step"]
         self.assertEqual(steps, [s["id"] for s in self.events(a)[0]["steps"]])
         self.assertEqual(os.listdir(self.w.work + "/jobs"), [])
+
+    def test_payload_projects_and_versions(self):
+        self.assertTrue(self.result(self.put(kind="prepare", map="Points", name="CM_A", payload={}))["ok"])
+        self.assertEqual(self.w.asked[-1][1]["payload"], {})
+        r = self.result(self.put(b"x", kind="compare", map="Points", payload={"numbers": [10, 20]}))
+        self.assertEqual((r["ok"], r["markers"], self.w.asked[-1][1]["payload"]), (True, [], {"numbers": [10, 20]}))
+        name = self.put(kind="prepare", map="Points", name="CM_A", version=2, markers=[[10, 1, 2.5, 3]], payload={"numbers": [10]})
+        with open(f"{self.w.inbox}/{name}/source.ut3", "wb") as f:
+            f.write(b"map")
+        r = self.result(name)
+        step, request, inputs = self.w.asked[-1]
+        self.assertEqual((r["file"], request["name"], inputs), ("CM_A_from_v2.udk", "CM_A_from_v2", ["/in/source.ut3"]))
+        self.assertFalse(self.result(self.put(kind="prepare", map="MyMap", name="CM_A", version=2))["ok"])  # no file
+        for more in ({"map": "MyMap", "payload": {}}, {"payload": {"numbers": ["x"]}}, {"payload": {"numbers": [20, 10]}},
+                     {"payload": []}, {"version": "2"}, {"version": 2, "markers": [[1, 2, 3]]},
+                     {"version": 2, "markers": [[1, float("nan"), 3, 4]]}, {"version": 2, "payload": {"numbers": [10]}}):
+            with self.subTest(more):
+                before = len(self.w.asked)
+                r = self.result(self.put(**{"kind": "prepare", "map": "Points", "name": "CM_A", **more}))
+                self.assertEqual((r["ok"], len(self.w.asked)), (False, before))
 
     def test_original_is_made_once(self):
         made, job = [], types.SimpleNamespace(detail=lambda text: None)

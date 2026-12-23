@@ -83,7 +83,7 @@ def main(args):
         if name.lower().endswith(".udk"):
             target = os.path.join(maps, name)
             if os.path.exists(target):
-                print(f"Kept your existing {target}")
+                print(f"Kept your existing {target} (rename it first if you want the downloaded copy)")
             else:
                 shutil.copyfile(os.path.join(HERE, name), target)
                 print(f"Map: {target}")

@@ -212,10 +212,9 @@ def cmd_payload(cfg, args):
     except ValueError as e:
         sys.exit(str(e))
     path = os.path.join(cfg["work"], args.new, "payload_route.t3d")
-    names = {0: "START", stops[-1]: "END", **{i: f"CHECKPOINT {n}" for n, i in enumerate(stops[:-1], 1)}}
-    payload.write_points(points, names, path)
-    project["payload"] = {"map": args.donor, "donor": found[0],
-                          "numbers": [(i + 1) * payload.STEP for i in [0] + stops]}
+    numbers = transplant.numbers_of(stops)
+    payload.write_notes([((i + 1) * payload.STEP, xyz) for i, xyz in enumerate(points)], transplant.names_of(numbers), path)
+    project["payload"] = {"map": args.donor, "donor": found[0], "numbers": numbers}
     with open(project_file(cfg, args.new), "w") as f:
         json.dump(project, f, indent=2)
     print(f"{len(points)} markers -> {path}\n"

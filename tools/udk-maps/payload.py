@@ -175,16 +175,24 @@ def write_markers(route, path):
 
 
 def write_points(points, names, path):
-    """A T3D file for UDK's File > Import, with one Note per route point."""
-    body = ""
-    for i, (x, y, z) in enumerate(points):
-        tag = label(i)
-        text = tag + (f" - {names[i]}" if i in names else "")
-        body += f"""      Begin Actor Class=Note Name={tag} Archetype=Note'Engine.Default__Note'
+    """One marker per route point, numbered 010, 020...; names: index -> what the point is"""
+    write_notes([((i + 1) * STEP, xyz) for i, xyz in enumerate(points)],
+                {(i + 1) * STEP: text for i, text in names.items()}, path)
+
+
+def write_notes(markers, names, path):
+    """A T3D file for UDK's File > Import. markers: [(number, xyz)]; names: number -> what the point is"""
+    body, used = "", {}
+    for number, (x, y, z) in order(markers):
+        tag = f"Payload_{number:03d}"
+        used[tag] = used.get(tag, 0) + 1
+        name = tag if used[tag] == 1 else f"{tag}_{used[tag]}"  # copies share a tag, never a name
+        text = tag + (f" - {names[number]}" if number in names else "")
+        body += f"""      Begin Actor Class=Note Name={name} Archetype=Note'Engine.Default__Note'
          Text="{text}"
          Location=(X={x:.6f},Y={y:.6f},Z={z:.6f})
          Tag="{tag}"
-         Name="{tag}"
+         Name="{name}"
          ObjectArchetype=Note'Engine.Default__Note'
       End Actor
 """

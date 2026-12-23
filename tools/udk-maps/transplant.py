@@ -11,6 +11,7 @@ import math
 import payload
 from gapkg import read_tagged
 
+DONOR = "push_Ravine_P"  # whose payload the website's projects get
 STEP = payload.STEP
 LEVEL = "PersistentLevel"
 FIRST_NUMBER = 900  # taken objects are renumbered from here, clear of the map's own names
@@ -154,6 +155,17 @@ def draft(p):
         points.append(down(goal))
         stops.append(len(points) - 1)
     return points, stops
+
+
+def numbers_of(stops):
+    """Marker numbers of the start, the checkpoints and the end of a drafted route"""
+    return [(i + 1) * STEP for i in [0] + stops]
+
+
+def names_of(numbers):
+    """What to call those markers"""
+    middle = {n: f"CHECKPOINT {i}" for i, n in enumerate(numbers[1:-1], 1)}
+    return {numbers[0]: "START", **middle, numbers[-1]: "END"}
 
 
 def plan(donor, numbers, markers):

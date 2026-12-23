@@ -51,7 +51,7 @@ try {
 
     foreach ($map in Get-ChildItem -LiteralPath $PSScriptRoot -Filter *.udk) {
         $target = Join-Path $maps $map.Name
-        if (Test-Path -LiteralPath $target) { Write-Host "Kept your existing $target" }
+        if (Test-Path -LiteralPath $target) { Write-Host "Kept your existing $target (rename it first if you want the downloaded copy)" }
         else { Copy-Item -LiteralPath $map.FullName -Destination $target; Write-Host "Map: $target" }
     }
     if ($missing) { Write-Host "NOT FOUND in your game: $($missing -join ', ')"; exit 1 }

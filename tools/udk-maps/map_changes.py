@@ -38,8 +38,16 @@ def actors(p):
     return out
 
 
+def placed_actors(p):
+    """actors() without those deleted from the level but kept in the file because something refers to them"""
+    out, listed = actors(p), level_actors(p)
+    if len(listed) < len(out) / 2:  # not a list we can read
+        return out
+    return {name: a for name, a in out.items() if a[2] in listed}
+
+
 def level_actors(p):
-    """Export numbers in the level's actor list, for maps saved by the game"""
+    """Export numbers in the level's actor list, for maps saved by the game or UDK"""
     for ref in range(1, len(p.exports) + 1):
         if p.class_of(ref) == "Level":
             # net index, "None" (no properties), then the list: owner, count, items
@@ -96,7 +104,7 @@ def compare(original, edited, game, map_name, ignore=(), plant=None, strict=Fals
     Edits to the actors named in ignore are left out. plant is the project's
     "payload" entry when the map gets a payload from another map."""
     old_pkg, new_pkg = Package(original), Package(edited, strict)
-    old, new = actors(old_pkg), actors(new_pkg)
+    old, new = actors(old_pkg), placed_actors(new_pkg)
     if len(set(old) & set(new)) < len(old) / 4:
         raise ValueError("these two maps do not belong together")
     for name in ignore:
@@ -147,9 +155,13 @@ def compare(original, edited, game, map_name, ignore=(), plant=None, strict=Fals
         if differs(a[2], b[2], 0.0001):
             lines.append(f"scale {name} {nums(b[2])}")
     markers = payload.markers_in(new)
-    if plant:
+    planted = set()
+    if plant and not markers:
+        skipped.append("payload: the route markers are missing; import payload_route.t3d into the map in UDK")
+    elif plant:
         try:
             donor = transplant.Donor(Package(plant["donor"]))
+            planted = {new_name for _old, new_name, _at in donor.actors}  # in a copy of a finished version
             rows = transplant.lines(old_pkg, donor, plant["map"], plant["numbers"], list(markers.values()))
             replaced = {r.split()[1] for r in rows if r.startswith("replace ")}
             lines = [x for x in lines if x.split()[1] not in replaced] + rows
@@ -170,7 +182,7 @@ def compare(original, edited, game, map_name, ignore=(), plant=None, strict=Fals
                 skipped.append(f"payload markers: {e}")
 
     for name, actor in new.items():
-        if name in old or name in markers:
+        if name in old or name in markers or name in planted:
             continue
         if actor[0] == "StaticMeshActor":
             add_mesh(name, actor)

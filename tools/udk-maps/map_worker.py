@@ -10,6 +10,7 @@ The website and the worker share two folders and nothing else:
 
   inbox/<id>/request.json   written by the website as inbox/.<id>/ and renamed when complete
   inbox/<id>/edited.udk     only for compare
+  inbox/<id>/source.ut3     only for prepare with "version": that finished version
   inbox/<id>.cancel         created by the website to cancel a job
   outbox/<id>/events.jsonl  progress, one JSON object per line; mount the outbox read-only
   outbox/<id>/result.json   the outcome, written before the last event
@@ -17,8 +18,11 @@ The website and the worker share two folders and nothing else:
   outbox/bases.json         the maps that can be edited, from base_maps.json
   outbox/worker.json        {"at", "running", "waiting"}, renewed every few seconds
 
-Requests: {"kind": "prepare", "map", "name"} | {"kind": "compare", "map", "ignore": [...]}
-        | {"kind": "build", "map", "name", "changes": [...]}
+Requests: {"kind": "prepare", "map", "name", "version"?: number, "markers"?: [[number, x, y, z]...]}
+        | {"kind": "compare", "map", "ignore": [...]} | {"kind": "build", "map", "name", "changes": [...]}
+A project that gets a payload adds "payload": {"numbers": [...]} to each, with the numbers from its first
+prepare's result, or {} for that first prepare. "version" makes a copy that starts from source.ut3;
+"markers" are that version's, from its compare's result.
 
 Events have "seq" (1, 2, 3...; use it as the server-sent event id, so a browser can resume), "at" and "type":
   queued {ahead}, waiting {text}, started {steps: [{id, text}]}, step {step, expected_s},
@@ -50,7 +54,7 @@ from sandbox import LABEL, Sandbox
 HERE = os.path.dirname(os.path.abspath(__file__))
 ID = re.compile(r"[0-9a-f\-]{8,40}", re.A)
 NAME = re.compile(r"CM_[A-Za-z0-9_]{1,40}", re.A)
-MAX_UPLOAD, MAX_REQUEST, MAX_ANSWER = 100 << 20, 2 << 20, 1 << 20
+MAX_UPLOAD, MAX_SOURCE, MAX_REQUEST, MAX_ANSWER = 100 << 20, 200 << 20, 2 << 20, 1 << 20
 ATTEMPTS = 2  # a job that takes the worker down with it is not tried forever
 FINAL = ("done", "failed", "cancelled")
 STEPS = {
@@ -152,6 +156,30 @@ class Job:
         if any(re.search(r"[^\x20-\x7e]", x) for x in rows):
             raise ValueError("bad characters")
         out["rows"] = rows
+
+        def whole(v, low, high):
+            return type(v) is int and low <= v <= high
+
+        plant = r.get("payload")
+        if plant is not None:
+            if not isinstance(plant, dict):
+                raise ValueError("bad payload")
+            numbers = plant.get("numbers", [])
+            if not self.w.bases[base].get("payload") or not isinstance(numbers, list) or len(numbers) > 10 \
+                    or not all(whole(n, 1, 10 ** 6) for n in numbers) or numbers != sorted(set(numbers)):
+                raise ValueError("bad payload")
+            if not numbers and (kind == "compare" or r.get("version") is not None):
+                raise ValueError("payload numbers are missing")
+            out["payload"] = {"numbers": numbers} if numbers else {}
+        if kind == "prepare" and r.get("version") is not None:
+            marks = r.get("markers") or []
+            if not whole(r["version"], 1, 10 ** 6) or not isinstance(marks, list) or len(marks) > 5000 or not all(
+                    isinstance(m, list) and len(m) == 4 and whole(m[0], 0, 10 ** 6)
+                    and all(type(v) in (int, float) and abs(v) < 1e6 for v in m[1:]) for m in marks):
+                raise ValueError("bad version")
+            if plant is not None and not marks:
+                raise ValueError("payload markers are missing")
+            out.update(version=r["version"], markers=marks)
         return out
 
     def check(self):
@@ -222,16 +250,28 @@ class Job:
 
     def _request(self, **more):
         return {"map": self.request["map"], "game": "/game/tggame/CookedPC",
-                "original": f"/in/mapsave_{self.request['map']}.ut3", "changes": "/job/changes.txt", **more}
+                "original": f"/in/mapsave_{self.request['map']}.ut3", "changes": "/job/changes.txt",
+                **({"payload": self.request["payload"]} if "payload" in self.request else {}), **more}
 
     def _changes(self):
         with open(os.path.join(self.work, "changes.txt"), "w") as f:
             f.writelines(x + "\n" for x in self.request["rows"])
 
     def do_prepare(self):
-        name = self.request["name"]
+        name, version = self.request["name"], self.request.get("version")
         self.step("convert")
-        info = self.w.tool(self, "prepare", self._request(game="/game", name=name, out="/job/kit"))
+        # Its own file name: setup keeps an existing copy, so one with the same name would be ignored.
+        file, more, inputs = name, {}, []
+        if version:
+            source, file = os.path.join(self.work, "source.ut3"), f"{name}_from_v{version}"
+            try:
+                data = read_file(os.path.join(self.inbox, "source.ut3"), MAX_SOURCE)
+            except OSError as e:
+                raise Failed("We couldn't read that version.", detail=str(e)) from e
+            with open(source, "wb") as f:
+                f.write(data)
+            more, inputs = {"source": "/in/source.ut3", "markers": self.request["markers"]}, [(source, "/in/source.ut3")]
+        info = self.w.tool(self, "prepare", self._request(game="/game", name=file, out="/job/kit", **more), inputs)
         self.step_done()
         self.step("pack")
         kit, archive = os.path.join(self.work, "kit"), os.path.join(self.work, name + ".zip")
@@ -241,7 +281,7 @@ class Job:
                 z.write(os.path.join(kit, f), f"{name}/{f}")
         self.publish(archive, name + ".zip")
         self.step_done()
-        return {k: info[k] for k in ("packages", "bytes", "unresolved", "route")}
+        return {k: info[k] for k in ("packages", "bytes", "unresolved", "route", "numbers")} | {"file": file + ".udk"}
 
     def do_compare(self):
         self.step("receive")
@@ -259,7 +299,8 @@ class Job:
                            [(upload, "/in/edited.udk")])
         self.publish(os.path.join(self.work, "changes.txt"), "changes.txt")
         self.step_done()
-        return {"summary": info["summary"], "lines": info["lines"], "skipped": info["skipped"], "upload_sha256": digest}
+        return {"summary": info["summary"], "lines": info["lines"], "skipped": info["skipped"],
+                "markers": info["markers"], "upload_sha256": digest}
 
     def do_build(self):
         base, name = self.request["map"], self.request["name"]
@@ -304,7 +345,7 @@ class Worker:
         self.game_free = threading.Lock()  # one game at a time: they share a Wine prefix
         write_json(os.path.join(self.outbox, "bases.json"),
                    [{k: m.get(k) for k in ("map", "modes", "route", "packages", "package_mb")}
-                    | {"map": n} for n, m in bases.items() if m.get("offered")])
+                    | {"map": n, "payload": bool(m.get("payload"))} for n, m in bases.items() if m.get("offered")])
         self.times_file = os.path.join(self.work, "times.json")
         try:
             with open(self.times_file) as f:

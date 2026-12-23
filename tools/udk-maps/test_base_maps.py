@@ -5,7 +5,9 @@
 
 For each map: save it with the game, make the UDK copy, check that the untouched copy
 shows no edits, build it with a small edit of every kind, verify, and have the game read
-the result back. Saved originals are kept in "originals". Settings:
+the result back. Saved originals are kept in "originals". With "payload": true in the
+settings, the map instead gets a payload on its drafted route, and an editing copy of
+that version must show the same changes again. Settings:
 {wine, game, client, database, home, originals, work, prefixes: [one per parallel run]}
 """
 import json
@@ -20,8 +22,12 @@ import check_changes
 import map_changes
 import mapkit
 import payload
+import transplant
 from gapkg import Package, index_packages, read_tagged
 from sandbox import Sandbox
+
+
+LOCK = threading.Lock()
 
 
 def sample_edits(p, game):
@@ -45,6 +51,66 @@ def sample_edits(p, game):
         keys = [(t, (x, y, z + 16 * (i % 2)), turn) for i, (t, (x, y, z), turn) in enumerate(route.keys)]
         lines += payload.lines(route, keys[:1] + keys[2:])
     return lines
+
+
+def with_markers(points, run):
+    """run() as if the edited copy held these markers: only UDK can import them"""
+    real = payload.markers_in
+    payload.markers_in = lambda _actors: {f"Payload_{i}": m for i, m in enumerate(points)}
+    try:
+        return run()
+    finally:
+        payload.markers_in = real
+
+
+def test_payload(base, s, box, game):
+    r, job, step = {"map": base}, os.path.join(s["work"], base), "prepare"
+    os.makedirs(job, exist_ok=True)
+    try:
+        original = os.path.join(s["originals"], mapkit.saved_name(base, False))
+        plant = mapkit.plant_from({"payload": {}, "game": s["client"]})
+        info = mapkit.prepare(original, base, "CM_Test", s["client"], os.path.join(job, "kit"), plant)
+        plant["numbers"] = info["numbers"]
+        points = [((i + 1) * payload.STEP, xyz) for i, xyz in enumerate(transplant.draft(Package(original))[0])]
+        r["markers"] = len(points)
+        step, edited = "compare", os.path.join(job, "kit", "CM_Test.udk")
+        with LOCK:
+            lines, skipped = with_markers(points, lambda: map_changes.compare(original, edited, game, base, (), plant))
+        if skipped or not any(x.startswith("take ") for x in lines):
+            raise ValueError(f"no payload: {skipped[:5]}")
+        step = "check"
+        lines = sample_edits(Package(original), game) + lines
+        bad = check_changes.problems(lines, Package(original), game, base, plant)
+        if bad:
+            raise ValueError("; ".join(bad[:5]))
+        step, start = "build", time.time()
+        changes = os.path.join(job, "changes.txt")
+        with open(changes, "w") as f:
+            f.writelines(x + "\n" for x in lines)
+        built = box.save(base, job, changes)
+        r["build_s"] = round(time.time() - start)
+        step = "verify"
+        bad = mapkit.verify(original, built, base, s["client"], lines, plant)
+        if bad:
+            raise ValueError("; ".join(bad[:5]))
+        step = "continue"
+        mapkit.prepare(original, base, "CM_Again", s["client"], os.path.join(job, "again"), plant, built,
+                       [[n, *xyz] for n, xyz in points])
+        edited = os.path.join(job, "again", "CM_Again.udk")
+        with LOCK:
+            again, skipped = with_markers(points, lambda: map_changes.compare(original, edited, game, base, (), plant))
+        if skipped or sorted(again) != sorted(lines):
+            raise ValueError(f"differs: {(skipped + sorted(set(again) ^ set(lines)))[:6]}")
+        step = "read back"
+        want = base.lower() + ".ut3"
+        shipped = [os.path.relpath(os.path.join(d, f), s["game"]) for d, _, files
+                   in os.walk(os.path.join(s["game"], "tggame", "CookedPC")) for f in files if f.lower() == want]
+        box.save(base, job, replace=[(built, path) for path in shipped])
+        r["ok"] = True
+    except Exception as e:
+        r.update(ok=False, step=step, error=f"{type(e).__name__}: {e}"[:900])
+    shutil.rmtree(job)
+    return r
 
 
 def test(base, s, box, game):
@@ -108,7 +174,7 @@ def main():
                 base = todo.get_nowait()
             except queue.Empty:
                 return
-            r = test(base, s, box, game)
+            r = (test_payload if s.get("payload") else test)(base, s, box, game)
             with lock, open(sys.argv[2], "a") as f:
                 f.write(json.dumps(r) + "\n")
 
