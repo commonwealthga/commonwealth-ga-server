@@ -50,6 +50,8 @@ public:
 	static bool GetDumpKismet();
 	// Switch: -mapsavetest=<MapName>. Default: empty (off). See MapSaveTest.hpp.
 	static std::string GetMapSaveTest();
+	// Switch: -mapplace=<placement file>. Default: empty (off). Used with -mapsavetest.
+	static std::string GetMapPlaceFile();
 	// True only for the native Windows control-server spawn path. The game
 	// DLL is still a Windows binary under Wine, so _WIN32 cannot distinguish
 	// host runtime.

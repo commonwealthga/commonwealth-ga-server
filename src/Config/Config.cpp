@@ -322,6 +322,11 @@ std::string Config::GetMapSaveTest() {
 	return CommandLineParser::WideToUtf8(options.switches[L"mapsavetest"]);
 }
 
+std::string Config::GetMapPlaceFile() {
+	ParsedOptions options = CommandLineParser::ParseCommandLine();
+	return CommandLineParser::WideToUtf8(options.switches[L"mapplace"]);
+}
+
 bool Config::GetNativeWindowsRuntime() {
 	ParsedOptions options = CommandLineParser::ParseCommandLine();
 	std::wstring val = options.switches[L"nativewindows"];

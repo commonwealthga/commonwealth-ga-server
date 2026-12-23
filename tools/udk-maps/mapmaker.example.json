@@ -1,0 +1,9 @@
+{
+  "client": "/path/to/GlobalAgendaClient",
+  "server": "/path/to/GlobalAgenda",
+  "udk": "/path/to/UDK-2011-09",
+  "work": "/path/to/a/folder/without/spaces",
+  "database": "/path/to/commonwealth-ga-server/server.db",
+  "launch": ["xvfb-run", "-a", "/path/to/wine"],
+  "env": {"WINEPREFIX": "/path/to/prefix", "WINEDLLOVERRIDES": "version=n,b"}
+}
