@@ -6,6 +6,7 @@ import sys
 import tempfile
 import threading
 import time
+import types
 import unittest
 import uuid
 
@@ -47,7 +48,8 @@ class Jobs(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, self.dir)
-        self.cfg = {"inbox": self.dir + "/in", "outbox": self.dir + "/out", "work": self.dir + "/work", "min_free_gb": 0}
+        self.cfg = {"inbox": self.dir + "/in", "outbox": self.dir + "/out", "work": self.dir + "/work",
+                    "originals": self.dir + "/originals", "min_free_gb": 0}
         self.w = Fake(self.cfg, BASES)
         self.n = 0
 
@@ -108,6 +110,24 @@ class Jobs(unittest.TestCase):
         steps = [e["step"] for e in self.events(a) if e["type"] == "step"]
         self.assertEqual(steps, [s["id"] for s in self.events(a)[0]["steps"]])
         self.assertEqual(os.listdir(self.w.work + "/jobs"), [])
+
+    def test_original_is_made_once(self):
+        made, job = [], types.SimpleNamespace(detail=lambda text: None)
+
+        def game(_job, base, folder, changes=None):
+            made.append(base)
+            with open(self.dir + "/saved.ut3", "w") as f:
+                f.write(f"save {len(made)}")
+            return self.dir + "/saved.ut3"
+        for _ in range(2):  # the second worker finds the first one's copy
+            w = Fake(self.cfg, BASES)
+            w.game = game
+            path = w.original(job, "MyMap")
+        self.assertEqual(made, ["MyMap"])
+        with open(path, "a") as f:
+            f.write("damaged")
+        with self.assertRaises(Failed):
+            Fake(self.cfg, BASES).original(job, "MyMap")
 
     def test_expected_time_is_learned(self):
         self.result(a := self.build())

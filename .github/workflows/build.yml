@@ -59,6 +59,11 @@ jobs:
         run: make -j$(nproc) out/version.dll out/dinput8.dll control-server
         continue-on-error: false
 
+      # The map tools and a database without player data. The game itself, its maps
+      # and its DLL are the ones already on the server.
+      - name: Pack the map builder
+        run: tar czf out/map-builder.tar.gz -C tools udk-maps -C ../dbbase base.db
+
       - name: ccache stats
         if: always()
         run: ccache -s
@@ -72,4 +77,5 @@ jobs:
             out/dinput8.dll
             out/control-server
             out/control-server.exe
+            out/map-builder.tar.gz
           if-no-files-found: error

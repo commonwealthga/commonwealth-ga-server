@@ -35,4 +35,5 @@ jobs:
             out/dinput8.dll \
             out/control-server \
             out/control-server.exe \
+            out/map-builder.tar.gz \
             --clobber

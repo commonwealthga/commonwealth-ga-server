@@ -291,14 +291,17 @@ class Job:
 class Worker:
     def __init__(self, cfg, bases=None):
         self.cfg = cfg
+        cfg.setdefault("database", os.path.join(os.path.dirname(HERE), "base.db"))  # packed with a release
         self.inbox, self.outbox, self.work = (os.path.abspath(cfg[k]) for k in ("inbox", "outbox", "work"))
-        for d in (self.inbox, self.outbox, self.work, os.path.join(self.work, "prefix"), os.path.join(self.work, "home")):
+        for d in (self.inbox, self.outbox, self.work, os.path.join(self.work, "prefix"), os.path.join(self.work, "home"),
+                  cfg["originals"]):
             os.makedirs(d, exist_ok=True)
         if bases is None:
             with open(os.path.join(HERE, "base_maps.json")) as f:
                 bases = {m["map"]: m for m in json.load(f)}
         self.bases, self.stopping, self.good = bases, threading.Event(), set()
         self.lanes, self.jobs, self.lock = {}, {}, threading.Lock()  # lane -> (thread, job)
+        self.game_free = threading.Lock()  # one game at a time: they share a Wine prefix
         write_json(os.path.join(self.outbox, "bases.json"),
                    [{k: m.get(k) for k in ("map", "modes", "route", "packages", "package_mb")}
                     | {"map": n} for n, m in bases.items() if m.get("offered")])
@@ -323,12 +326,25 @@ class Worker:
             self.times[f"{kind} {step} {base}"] = self.times[f"{kind} {step}"] = round(seconds, 1)
             write_json(self.times_file, self.times)
 
-    def original(self, base):
-        """Our saved copy of a base map; checked once per run of the worker."""
-        path = os.path.join(self.cfg["originals"], f"mapsave_{base}.ut3")
+    def original(self, job, base):
+        """Our saved copy of a base map; checked once per run of the worker. The game makes it when a
+        map is first used. It is never made again: a second save differs, and projects were started from the first."""
+        path, sums = (os.path.join(self.cfg["originals"], x) for x in (f"mapsave_{base}.ut3", "sha256.json"))
         if base not in self.good:
+            made = {}
+            if os.path.exists(sums):
+                with open(sums) as f:
+                    made = json.load(f)
+            if base not in made and not os.path.exists(path):
+                job.detail("First use of this map: the game saves a clean copy")
+                saved = self.game(job, base, "original")
+                with open(saved, "rb") as f:
+                    made[base] = hashlib.sha256(f.read()).hexdigest()
+                shutil.copyfile(saved, path + ".tmp")
+                os.replace(path + ".tmp", path)
+                write_json(sums, made)
             with open(path, "rb") as f:
-                if hashlib.sha256(f.read()).hexdigest() != self.bases[base]["original_sha256"]:
+                if hashlib.sha256(f.read()).hexdigest() != (made.get(base) or self.bases[base].get("original_sha256")):
                     raise Failed("Something went wrong on our side.", detail=f"{path} is not the original this list was made with")
             self.good.add(base)
         return path
@@ -337,12 +353,13 @@ class Worker:
         """Run a mapkit.py step in a container and return its answer."""
         write_json(os.path.join(job.work, "step.json"), request)
         name = f"{LABEL}-{job.id}"
-        inputs = [(self.original(request["map"]), request["original"])] + list(inputs)
+        inputs = [(self.original(job, request["map"]), request["original"])] + list(inputs)
         cmd = ["docker", "run", "--rm", "--name", name, "--label", LABEL, "--init", "--network", "none", "--read-only",
                "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--pids-limit", "64", "--memory", "1g",
                "--memory-swap", "1g", "--cpus", "1", "--cpu-shares", "128", "--ulimit", f"fsize={200 << 20}",
                "--log-driver", "none", "--user", f"{os.getuid()}:{os.getgid()}", "-e", "PYTHONDONTWRITEBYTECODE=1",
                "-v", f"{HERE}:/tools:ro", "-v", f"{self.cfg['game']}:/game:ro", "-v", f"{job.work}:/job"]
+        cmd += ["--cpuset-cpus", self.cfg["cpuset"]] if self.cfg.get("cpuset") else []
         cmd += [x for ours, theirs in inputs for x in ("-v", f"{ours}:{theirs}:ro")]
         cmd += [self.cfg.get("tool_image", "python:3.11-slim"), "python3", "/tools/mapkit.py", step, "/job/step.json"]
         with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
@@ -375,13 +392,25 @@ class Worker:
         return answer
 
     def build(self, job, base, changes):
-        database, saved = os.path.join(job.work, "db"), os.path.join(job.work, "build")
+        return self.game(job, base, "build", changes)
+
+    def game(self, job, base, folder, changes=None):
+        """Let the game save a map, with changes if given; returns the file."""
+        while not self.game_free.acquire(timeout=0.5):
+            job.check()
+        try:
+            return self._game(job, base, folder, changes)
+        finally:
+            self.game_free.release()
+
+    def _game(self, job, base, folder, changes):
+        database, saved = os.path.join(job.work, folder + "-db"), os.path.join(job.work, folder)
         os.makedirs(database)
         os.makedirs(saved)
         shutil.copyfile(self.cfg["database"], os.path.join(database, "content.db"))
         box = Sandbox(LABEL + "-game", self.cfg["wine"], self.cfg["game"], os.path.join(self.work, "prefix"),
                       os.path.join(self.work, "home"), database, timeout=self.cfg.get("build_timeout_s", 300),
-                      image=self.cfg.get("game_image", "ga-server:latest"))
+                      image=self.cfg.get("game_image", "ga-server:latest"), cpuset=self.cfg.get("cpuset", ""))
         dll = [(self.cfg["dll"], "Binaries/version.dll")] if self.cfg.get("dll") else []
 
         def on_line(line):

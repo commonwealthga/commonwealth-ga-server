@@ -18,9 +18,10 @@ class Sandbox:
     by this sandbox alone; database: folder with a content-only content.db."""
 
     def __init__(self, name, wine, game, prefix, home, database, memory="3g", timeout=300,
-                 image=IMAGE):
+                 image=IMAGE, cpuset=""):
         self.name, self.wine, self.game, self.prefix, self.image = name, wine, game, prefix, image
         self.home, self.database, self.memory, self.timeout = home, database, memory, timeout
+        self.cpuset = cpuset
 
     def _remove(self):
         subprocess.run(["docker", "rm", "-f", self.name], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -44,6 +45,7 @@ class Sandbox:
                "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--pids-limit", "256",
                "--memory", self.memory, "--memory-swap", self.memory, "--cpus", "1", "--cpu-shares", "128",
                "--user", f"{os.getuid()}:{os.getgid()}", "--shm-size", "512m", "--tmpfs", "/tmp:size=256m,mode=1777"]
+        cmd += ["--cpuset-cpus", self.cpuset] if self.cpuset else []
         cmd += [x for m in mounts for x in ("-v", m)] + [x for k, v in env.items() for x in ("-e", f"{k}={v}")]
         cmd += ["-w", binaries, self.image, "xvfb-run", "-a", os.path.join(self.wine, "bin", "wine"),
                 os.path.join(binaries, "GlobalAgenda.exe")]

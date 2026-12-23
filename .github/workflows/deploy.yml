@@ -16,6 +16,7 @@ on:
           - both
           - dll
           - control-server
+          - map-builder
         default: both
 
 env:
@@ -88,6 +89,9 @@ jobs:
             gh release download "$TAG" -p control-server -R "${{ github.repository }}"
             chmod +x control-server
           fi
+          if [ "$TARGET" = "map-builder" ]; then
+            gh release download "$TAG" -p map-builder.tar.gz -R "${{ github.repository }}"
+          fi
           ls -la
 
       - name: Setup SSH
@@ -122,6 +126,25 @@ jobs:
           scp staging/version.dll "gadeploy:${DLL_PATH}.new"
           ssh gadeploy "mv -- '${DLL_PATH}.new' '${DLL_PATH}'"
           echo "Deployed version.dll → ${DLL_PATH}"
+
+      # Not part of 'both': it interrupts nobody and has its own test build. It uses the
+      # live version.dll, so deploy 'dll' first when the map saving code changed.
+      - name: Deploy map builder
+        if: inputs.target == 'map-builder'
+        env:
+          TAG: ${{ steps.resolve.outputs.tag }}
+        run: |
+          set -euo pipefail
+          NAME="$(date -u +%Y%m%d-%H%M%S)-$(printf '%s' "$TAG" | tr -c 'A-Za-z0-9._-' _)"
+          scp -q staging/map-builder.tar.gz "gadeploy:/tmp/map-builder-$NAME.tar.gz"
+          ssh gadeploy bash -s -- "$NAME" <<'REMOTE_SCRIPT'
+            set -euo pipefail
+            REL="$HOME/map-builder/releases/$1"
+            mkdir -p "$REL"
+            tar xzf "/tmp/map-builder-$1.tar.gz" -C "$REL"
+            rm -f "/tmp/map-builder-$1.tar.gz"
+            "$REL/udk-maps/deploy/install.sh" </dev/null
+          REMOTE_SCRIPT
 
       - name: Deploy control-server
         if: inputs.target == 'control-server' || inputs.target == 'both'
