@@ -5,11 +5,82 @@ import struct
 TAG = 0x9E2A83C1
 
 
+MAX_FILE = 100 * 1024 * 1024  # uploaded files only
+
+
+class BadPackage(ValueError):
+    """An uploaded file that is damaged or was made to cause trouble."""
+
+
 class Package:
-    def __init__(self, path):
+    def __init__(self, path, strict=False):
+        """strict: for files from strangers. Everything is checked before it is used."""
         self.path = path
+        if strict and os.path.getsize(path) > MAX_FILE:
+            raise BadPackage("the file is too large")
         with open(path, "rb") as f:
-            d = self.data = f.read()
+            self.data = f.read()
+        if not strict:
+            self._read()
+            return
+        try:
+            self._check_header()
+            self._read()
+            self._check_tables()
+        except (struct.error, IndexError, UnicodeDecodeError, OverflowError) as e:
+            raise BadPackage("the file is damaged") from e
+
+    def _check_header(self):
+        d = self.data
+        if struct.unpack_from("<IH", d, 0) != (TAG, 845):
+            raise BadPackage("this is not a map saved by UDK 2011-09")
+        n = struct.unpack_from("<i", d, 12)[0]
+        if not -1024 <= n <= 1024:
+            raise BadPackage("bad header")
+        nc, no, ec, eo, ic, io = struct.unpack_from("<6i", d, summary_flags_offset(d) + 4)
+        for count, offset, smallest in ((nc, no, 12), (ec, eo, 68), (ic, io, 28)):
+            if count < 1 or offset < 28 or offset + count * smallest > len(d):
+                raise BadPackage("bad table size")
+        q = no
+        for _ in range(nc):
+            n = struct.unpack_from("<i", d, q)[0]
+            if not 1 <= abs(n) <= 1024:
+                raise BadPackage("bad name")
+            q += 12 + (n if n > 0 else -2 * n)
+        q = io
+        for _ in range(ic):
+            a = struct.unpack_from("<7i", d, q)
+            if not (0 <= a[2] < nc and 0 <= a[5] < nc and -ic <= a[4] <= ec):
+                raise BadPackage("bad import")
+            q += 28
+        q, total = eo, 0
+        for _ in range(ec):
+            cls, _sup, outer, name, _num, arch, _f1, _f2, size, off = struct.unpack_from("<10i", d, q)
+            gen = struct.unpack_from("<i", d, q + 44)[0]
+            total += size
+            if not (0 <= name < nc and all(-ic <= r <= ec for r in (cls, outer, arch)) and 0 <= gen <= 1024
+                    and size >= 0 and off >= 0 and off + size <= len(d) and total <= len(d)):
+                raise BadPackage("bad export")
+            q += 68 + 4 * gen
+
+    def _check_tables(self):
+        """Every chain of outers must end, and soon: path_of() follows them."""
+        depth = {0: 0}
+        for start in [-i - 1 for i in range(len(self.imports))] + [i + 1 for i in range(len(self.exports))]:
+            chain, r = [], start
+            while r not in depth:
+                chain.append(r)
+                if len(chain) > 32:
+                    raise BadPackage("objects nested in a loop")
+                r = self.exports[r - 1][1] if r > 0 else self.imports[-r - 1][1]
+            for r2 in reversed(chain):
+                depth[r2] = depth[r] + 1
+                r = r2
+                if depth[r2] > 32:
+                    raise BadPackage("objects nested too deep")
+
+    def _read(self):
+        path, d = self.path, self.data
         tag, self.version, self.licensee = struct.unpack_from("<IHH", d, 0)
         if tag != TAG:
             raise ValueError(f"{path}: not an uncompressed UE3 package")

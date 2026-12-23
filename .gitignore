@@ -26,3 +26,4 @@ src/Shared/BuildVersion.gen.hpp
 
 # Map tools: local paths
 tools/udk-maps/mapmaker.json
+tools/udk-maps/mapworker.json

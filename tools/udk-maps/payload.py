@@ -114,8 +114,18 @@ class Route:
         for n, stop in enumerate(stops[:-1], 1):
             i = min(range(len(self.keys)), key=lambda k: abs(self.keys[k][0] - stop))
             if abs(self.keys[i][0] - stop) > 0.01:
-                raise ValueError(f"no route point at checkpoint {n} ({stop} s)")
+                i = self._add_key(stop, n)
             self.checkpoints[i] = n
+
+    def _add_key(self, t, checkpoint):
+        """Push_IceFloe_P has a checkpoint between two route points; put one on the line there."""
+        after = next((i for i, k in enumerate(self.keys) if k[0] > t), 0)
+        if not after:
+            raise ValueError(f"checkpoint {checkpoint} ({t} s) is outside the route")
+        (t0, *a), (t1, *b) = self.keys[after - 1], self.keys[after]
+        s = (t - t0) / (t1 - t0)
+        self.keys.insert(after, (t, *(tuple(x + (y - x) * s for x, y in zip(u, v)) for u, v in zip(a, b))))
+        return after
 
     def supported(self):
         """Tilted payloads would need a full 3D rotation of the route."""
@@ -135,7 +145,7 @@ class Route:
 def find_route(p):
     """The map's payload route, or None if it has no payload."""
     for ref in range(1, len(p.exports) + 1):
-        if p.class_of(ref) != "SeqAct_Interp":
+        if p.class_of(ref) not in ("SeqAct_Interp", "TgSeqAct_ObjectiveMatinee"):
             continue
         payload, data, group_name = 0, 0, ""
         links = _array(p, _of(p, ref)["VariableLinks"]) if "VariableLinks" in _of(p, ref) else []

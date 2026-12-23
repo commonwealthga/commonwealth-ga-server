@@ -22,8 +22,9 @@ import subprocess
 import sys
 import time
 
-from gapkg import Package, index_packages
+from gapkg import Package
 import map_changes
+import mapkit
 import payload
 import transplant
 
@@ -92,19 +93,14 @@ def stop(proc, marker):
 def save_map(cfg, base, folder, placements=None):
     """Have the game load a map, apply placements and save it into folder."""
     os.makedirs(folder, exist_ok=True)
-    out = os.path.join(folder, f"mapsave_{base}{'_placed' if placements else ''}.ut3")
+    out = os.path.join(folder, mapkit.saved_name(base, placements))
     log = os.path.join(folder, "mapsave.txt")
     for old in (out, log):  # results of an earlier run in our own work folder
         if os.path.exists(old):
             os.remove(old)
-    logdir = "-logdir=" + game_path(folder)
-    cmd = cfg.get("launch", []) + [
-        os.path.join(cfg["server"], "Binaries", "GlobalAgenda.exe"), "server",
-        "Dome3_VR_Arena_P?Game=TgGame.TgGame_Mission", "-nolog", "-noconsole", "-unattended",
-        "-port=19777", "-seekfreeloading", "-tcp=19300", "-nullrhi", "-ipcport=19999",
-        "-instanceid=999999", "-dbpath=" + game_path(cfg["database"]), logdir, "-mapsavetest=" + base]
-    if placements:
-        cmd.append("-mapplace=" + game_path(placements))
+    logdir = game_path(folder)
+    cmd = cfg.get("launch", []) + [os.path.join(cfg["server"], "Binaries", "GlobalAgenda.exe")] + mapkit.game_args(
+        base, 19777, 19300, 19999, game_path(cfg["database"]), logdir, placements and game_path(placements))
     print(f"running the game to save {base}...", flush=True)
     with open(os.path.join(folder, "game-output.txt"), "wb") as output:
         proc = subprocess.Popen(cmd, env={**os.environ, **cfg.get("env", {})}, stdin=subprocess.DEVNULL,
@@ -116,11 +112,11 @@ def save_map(cfg, base, folder, placements=None):
                 if os.path.exists(log):
                     with open(log, errors="replace") as f:
                         text = f.read()
-                if re.search(r"SavePackage returned \d|FAILED", text) or not running:
+                if mapkit.SAVED.search(text) or not running:
                     break
                 time.sleep(1)
         finally:
-            stop(proc, logdir)
+            stop(proc, "-logdir=" + logdir)
     if "SavePackage returned 1" not in text or not os.path.exists(out):
         sys.exit(f"the game did not save the map. Log {log}:\n{text or '(empty: is the current DLL installed?)'}")
     return out
@@ -165,9 +161,11 @@ def cmd_open(cfg, args):
 
 
 def find_changes(cfg, project):
-    lines, skipped = map_changes.compare(project["original"], project["edited"],
-                                         index_packages(cfg["client"]), project["map"], project.get("ignore", ()),
-                                         project.get("payload"))
+    try:
+        lines, skipped = mapkit.compare(
+            project["original"], project["edited"], project["map"], cfg["client"], project.get("ignore", ()), project.get("payload"))
+    except ValueError as e:
+        sys.exit(f"{project['edited']}: {e}")
     if project.get("ignore"):
         print(f"  (ignoring {len(project['ignore'])} actors listed in project.json)")
     shown = [x for x in lines if x.split()[0] not in ("key", "script", "frame")]
@@ -182,37 +180,7 @@ def find_changes(cfg, project):
 
 
 def verify(cfg, project, built, lines):
-    """The built map must differ from the original by exactly the requested changes."""
-    # A replaced capture point is deleted from the level.
-    lines = lines + [f"delete {x.split()[1]}" for x in lines if x.startswith("replace ")]
-    got, _ = map_changes.compare(project["original"], built, index_packages(cfg["client"]), project["map"])
-    built_pkg = Package(built)
-    placed = map_changes.level_actors(built_pkg)
-    # Something may still refer to a deleted actor and keep it in the file; what counts is the level's list.
-    got += [f"delete {name}" for name, (_cls, _props, ref) in map_changes.actors(built_pkg).items()
-            if f"delete {name}" in lines and ref not in placed]
-
-    def kinds(rows):
-        return sorted(r for r in rows if r.split()[0] in ("move", "scale", "delete"))
-
-    def meshes(rows):
-        return sorted(r.split()[1].lower() for r in rows if r.startswith("mesh "))
-
-    keys = [[float(v) for v in x.split()[1:]] for x in lines if x.startswith("key ")]
-    route_ok = True
-    if keys:
-        route = payload.find_route(built_pkg)
-        found = [[t, *xyz, *euler] for t, xyz, euler in route.keys] if route else []
-        route_ok = bool(route) and not route.relative and len(found) == len(keys) and all(
-            abs(a - b) < 0.01 for x, y in zip(found, keys) for a, b in zip(x, y))
-    problems = [f"missing: {x}" for x in kinds(lines) if x not in got]
-    problems += [f"unexpected: {x}" for x in kinds(got) if x not in lines]
-    if meshes(got) != meshes(lines):
-        problems.append(f"added meshes: expected {meshes(lines)}, found {meshes(got)}")
-    if not route_ok:
-        problems.append("the payload route differs")
-    if project.get("payload"):
-        problems += transplant.problems(built_pkg, project["payload"]["map"], lines)
+    problems = mapkit.verify(project["original"], built, project["map"], cfg["client"], lines, project.get("payload"))
     if problems:
         sys.exit(f"the built map does not match the edits, so it was not installed: {built}\n  " + "\n  ".join(problems[:20]))
 

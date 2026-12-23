@@ -29,7 +29,7 @@ def load_stand_ins():
 def convert(src, dst):
     p = Package(src)
     if p.flags & 0x8:
-        sys.exit("this map is still cooked; re-save it with -mapsavetest first")
+        raise ValueError("this map is still cooked; re-save it with -mapsavetest first")
     d = bytearray(p.data)
     struct.pack_into("<H", d, 6, 0)  # licensee version
     at = p.flags_offset
@@ -49,7 +49,7 @@ def convert(src, dst):
         size, off = p.exports[ref - 1][3:5]
         end = tagged_end(p, ref)
         if end is None:
-            sys.exit(f"could not parse {p.path_of(ref)}; UDK would crash on its baked data")
+            raise ValueError(f"could not parse {p.path_of(ref)}; UDK would crash on its baked data")
         if end + empty < off + size:
             d[end:end + empty] = bytes(empty)
             struct.pack_into("<i", d, record + 32, end + empty - off)
@@ -66,7 +66,7 @@ def convert(src, dst):
             continue
         new = stand_ins.get(path.split(".")[-1])
         if not new:  # UDK would drop these, and they would later look deleted
-            sys.exit(f"no stand-in for {path}; add it to stand_ins.json")
+            raise ValueError(f"no stand-in for {path}; add it to stand_ins.json")
         if new not in names:
             names.append(new)
         # Import record: class package, class name, outer, object name.
@@ -88,9 +88,7 @@ def convert(src, dst):
     with open(dst + ".tmp", "wb") as f:
         f.write(d)
     os.replace(dst + ".tmp", dst)
-    print(f"{trimmed} components without baked data -> {dst}")
-    for k, v in sorted(swapped.items()):
-        print(f"  {k} shown as {v}")
+    return trimmed, swapped
 
 
 if __name__ == "__main__":
@@ -98,4 +96,10 @@ if __name__ == "__main__":
     ap.add_argument("map")
     ap.add_argument("out")
     a = ap.parse_args()
-    convert(a.map, a.out)
+    try:
+        trimmed, swapped = convert(a.map, a.out)
+    except ValueError as e:
+        sys.exit(str(e))
+    print(f"{trimmed} components without baked data -> {a.out}")
+    for k, v in sorted(swapped.items()):
+        print(f"  {k} shown as {v}")

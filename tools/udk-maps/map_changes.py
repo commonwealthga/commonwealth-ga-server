@@ -16,7 +16,7 @@ import sys
 
 import payload
 import transplant
-from gapkg import Inherited, Package, index_packages, read_tagged
+from gapkg import BadPackage, Inherited, Package, index_packages, read_tagged
 
 # Added by UDK itself, or meaningless outside it.
 IGNORE = {"WorldInfo", "Brush", "Model", "Polys", "ModelComponent", "Sequence", "DefaultPhysicsVolume"}
@@ -75,14 +75,30 @@ def nums(v):
     return " ".join(str(x) if isinstance(x, int) else f"{x:.4f}" for x in v)
 
 
-def compare(original, edited, game, map_name, ignore=(), plant=None):
+def compare_upload(original, edited, game, map_name, ignore=(), plant=None):
+    """compare() for a file from a stranger. Raises ValueError when it cannot be used, and
+    returns only changes that check_changes.py accepts."""
+    import check_changes
+    try:
+        lines, skipped = compare(original, edited, game, map_name, ignore, plant, strict=True)
+    except ValueError:
+        raise
+    except Exception as e:  # values of the wrong type inside the file end up here
+        raise BadPackage("the file is damaged") from e
+    bad = check_changes.problems(lines, Package(original), game, map_name, plant)
+    if bad:
+        raise ValueError("changes that cannot be used: " + "; ".join(bad[:10]))
+    return lines, skipped
+
+
+def compare(original, edited, game, map_name, ignore=(), plant=None, strict=False):
     """(placement lines, skipped edits); game is index_packages() of the client.
     Edits to the actors named in ignore are left out. plant is the project's
     "payload" entry when the map gets a payload from another map."""
-    old_pkg, new_pkg = Package(original), Package(edited)
+    old_pkg, new_pkg = Package(original), Package(edited, strict)
     old, new = actors(old_pkg), actors(new_pkg)
     if len(set(old) & set(new)) < len(old) / 4:
-        sys.exit("these two maps do not belong together")
+        raise ValueError("these two maps do not belong together")
     for name in ignore:
         old.pop(name, None)
         new.pop(name, None)

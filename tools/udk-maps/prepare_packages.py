@@ -68,6 +68,19 @@ def find_needed(seeds, game, udk_own):
     return sorted({n for n, _ in seen}), meshes, unresolved
 
 
+def map_seeds(m, game, udk_own):
+    """Game packages a map refers to directly, leaving out those UDK has itself."""
+    roots = {m.path_of(-i - 1).split(".")[0].lower() for i in range(len(m.imports))}
+    return sorted(n for n in roots if n in game and n not in udk_own)
+
+
+def for_map(m, game, udk_own):
+    """(paths of all packages needed to edit the map, unresolved references)"""
+    seeds = map_seeds(m, game, udk_own)
+    needed, _meshes, unresolved = find_needed(seeds, game, udk_own)
+    return [game[n] for n in sorted(set(needed) | set(seeds))], unresolved
+
+
 def write_patched(src, dst):
     with open(src, "rb") as f:
         data = bytearray(f.read())
@@ -99,9 +112,7 @@ def main():
 
     seeds = [p.lower() for p in args.packages]
     if args.map:
-        m = Package(args.map)
-        roots = {m.path_of(-i - 1).split(".")[0].lower() for i in range(len(m.imports))}
-        seeds = sorted(n for n in roots if n in game and n not in udk_own)
+        seeds = map_seeds(Package(args.map), game, udk_own)
     bad = [s for s in seeds if s not in game or s in udk_own]
     if bad:
         sys.exit(f"not in the game, or clashes with a UDK package: {', '.join(bad)}")

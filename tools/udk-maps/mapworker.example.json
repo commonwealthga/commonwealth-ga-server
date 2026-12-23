@@ -1,0 +1,17 @@
+{
+  "inbox": "/path/to/map-jobs/inbox",
+  "outbox": "/path/to/map-jobs/outbox",
+  "work": "/path/to/map-builder/work",
+  "originals": "/path/to/map-builder/originals",
+  "game": "/path/to/GlobalAgenda",
+  "wine": "/path/to/wine",
+  "database": "/path/to/commonwealth-ga-server/dbbase/base.db",
+  "dll": "/path/to/map-builder/version.dll",
+  "game_image": "ga-server:latest",
+  "tool_image": "python:3.11-slim",
+  "build_timeout_s": 300,
+  "max_load": 3.5,
+  "max_wait_s": 900,
+  "min_free_gb": 5,
+  "keep_days": 7
+}

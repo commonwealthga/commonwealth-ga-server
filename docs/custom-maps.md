@@ -49,7 +49,7 @@ The finished `.ut3` file loads on the server and on an unmodified retail client.
 
 ### Windows (expected for most people, untested by us)
 
-1. Install UDK 2011-09.
+1. Install UDK 2011-09. Zaxik's source: <https://www.nexusmods.com/xcom/mods/485?tab=files&file_id=1000003975>.
 2. Install Python 3. The tools use only the standard library.
 3. Copy the game's packages into UDK (this reads the game folder and writes to the UDK folder):
    ```
@@ -63,6 +63,9 @@ The problems in the Linux section come from Wine, so we don't expect them on Win
 be checked on a real machine.
 
 ### Linux (Wine)
+
+Downloads from the website contain `setup.py`, which does what `setup.bat` does on Windows (source: `tools/udk-maps/linux/`)
+and prints the Wine settings below.
 
 Use the 64-bit editor. The 32-bit one crashed on start. In a dedicated Wine prefix:
 
