@@ -7,7 +7,8 @@ The input must be a map re-saved by the -mapsavetest hook: shipped maps hold
 cooked data that UDK cannot read. Actors keep their names, which is how
 map_changes.py later finds what was edited. In the copy:
   - baked lighting and decal geometry are dropped (UDK cannot parse the game's);
-  - TgGame actors become stock UDK actors at the same place (see stand_ins.json).
+  - TgGame actors become stock UDK actors at the same place (see stand_ins.json),
+    and so do the default objects their parts are based on.
 """
 import argparse
 import json
@@ -72,6 +73,19 @@ def convert(src, dst):
         # Import record: class package, class name, outer, object name.
         struct.pack_into("<i2i", d, io + 28 * (-ref - 1) + 16, engine, names.index(new), 0)
         swapped[path] = new
+
+    # Parts of these actors take their defaults from the class's default object. Left
+    # pointing into TgGame, UDK mixes the parts up and static meshes stay invisible.
+    for i, (_cls, outer, name) in enumerate(p.imports):
+        new = stand_ins.get(name[len("Default__"):]) if name.startswith("Default__") else None
+        if not new or not outer or p.path_of(outer) in ("Engine", "Core"):
+            continue
+        default = "Default__" + new
+        for n in (new, default):
+            if n not in names:
+                names.append(n)
+        struct.pack_into("<7i", d, io + 28 * i, names.index("Engine"), 0, names.index(new), 0,
+                         engine, names.index(default), 0)
 
     # The extended name table goes at the end of the file, original entries first.
     if len(names) > len(p.names):
